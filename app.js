@@ -12,21 +12,26 @@
 
   // ---------- saved on this phone only ----------
   const KEY = "five-bridges-v1";
-  const blank = () => ({ v: 1, profile: { raceDist: "half", raceSec: 7500, level: "mid", days: 5, longDay: "sun", repAdj: 0 },
-    start: null, ready: false, log: {}, moves: {}, acts: [], hidden: 0, icuKey: "", lastSync: null });
+  const blank = () => ({ v: 1, profile: { raceDist: "half", raceSec: 7500, level: "mid", days: 5, longDay: "sun", lifts: 2, repAdj: 0 },
+    start: null, ready: false, log: {}, moves: {}, acts: [], hidden: 0, icuKey: "", lastSync: null,
+    care: {}, ask: true, asked: "", liftDays: [], capy: "Capy" });
+  // Older saves and backups lack the newer fields: fill them in, never drop what is there.
+  const fill = (d) => ({ ...blank(), ...d, profile: { ...blank().profile, ...d.profile } });
   let S = blank(), canSave = true;
-  try { const raw = localStorage.getItem(KEY); if (raw) S = { ...blank(), ...JSON.parse(raw) }; } catch { canSave = false; }
+  try { const raw = localStorage.getItem(KEY); if (raw) S = fill(JSON.parse(raw)); } catch { canSave = false; }
   function save() {
     try { localStorage.setItem(KEY, JSON.stringify(S)); canSave = true; } catch { canSave = false; toast("This browser will not save your data. Turn off private browsing."); }
   }
 
-  let tab = "overview", calWeek = null, step = 0, weeks = [], pace = null;
+  let tab = "home", calWeek = null, step = 0, weeks = [], pace = null;
   function rebuild() {
     pace = P.paces(S.profile);
-    weeks = S.start ? P.build(S.profile, S.start, S.moves) : [];
+    weeks = S.start ? P.build(S.profile, S.start, S.moves, S.care) : [];
   }
   const allSessions = () => weeks.flatMap((w) => w.sessions);
   const find = (id) => allSessions().find((s) => s.id === id);
+  const allLifts = () => weeks.flatMap((w) => w.lifts);
+  const lifted = (x) => !!(S.log[x.id] || {}).done || S.liftDays.includes(x.date);
   const weekOf = (d) => weeks.find((w) => w.monday === P.monday(d));
 
   // ---------- what she actually ran ----------
@@ -71,68 +76,169 @@
   }
   /** A session's own colour: one neon for each kind of run. */
   const own = (s) => (s.type === "race" ? "var(--race)" : `var(--${P.isReps(s.type) ? "reps" : s.type === "longrun" ? "run" : "easy"})`);
+  const ICON = '<svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M8 12h8M5.5 7v10M8 5.5v13M16 5.5v13M18.5 7v10M3 10v4M21 10v4"/></svg>';
   const CALL = { easy: "EASY", short: "REPS", medium: "REPS", long: "REPS", longrun: "LONG RUN", race: "RACE DAY" };
-  const head = (over, title, chip) => `<header class="ph"><div><p class="dim">${over}</p><h1>${title}</h1></div>${chip ? `<span class="chip">${chip}</span>` : ""}</header>`;
-  const chipFor = (w) => (!w ? "" : w.kind === "base" ? "Base week" : w.race ? "Race week" : `Week ${w.n} of 18: ${w.phase}`);
+  const head = (title, sub) => `<header class="ph"><h1>${title}</h1>${sub ? `<p class="dim">${sub}</p>` : ""}</header>`;
+  const where = (w) => (!w ? "" : w.kind === "base" ? "Base week" : w.race ? "Race week" : `Week ${w.n} of 18, ${w.phase.toLowerCase()}`);
+  const stat = (label, value, unit) => `<div><dt>${label}</dt><dd class="num">${value}${unit ? ` <small>${unit}</small>` : ""}</dd></div>`;
+  const size = (s) => (s.type === "race" ? "26.2 miles" : `${P.durText(s.min)}, about ${plural(about(s), "mile")}`);
 
-  // ---------- overview ----------
-  function overview() {
+  // ---------- the capybara ----------
+  const WEEKLY = ["Week one! Start slower than you think you should.", "Little by little is how this works.", "Three weeks in and look at you go.", "Easier week. Enjoy it, that is an order.",
+    "Fresh legs, new weeks. Let's build.", "You are doing hard things on ordinary days.", "Your long runs are getting properly long!", "Another easy week. Snacks are training too.",
+    "Halfway. You already know how to do this.", "One run at a time. That is the whole trick.", "Strong is what you are right now.", "Breathe out. This week is lighter.",
+    "Big week. Nobody has to be fast, just steady.", "You have earned every mile in your log.", "The longest run is this week. I'll bring snacks.", "The hard part is done. Now we get fresh.",
+    "Feeling restless? That is your legs getting ready.", "Race week! You are so ready for this."];
+  const BASELY = ["Showing up is the whole job right now.", "Small runs add up to New York.", "No rush. We have time and we have snacks.", "An easy week is still a good week.",
+    "You are building something. Keep going.", "Slow miles count just as much.", "Future you says thank you.", "Rest a little more this week. I will too."];
+  /** 1 to 5 hearts. Starts at 3; finishing cheers him up more than missing gets him down.
+      Days she took off because she was ill are not in the plan, so they never count. */
+  function mood() {
+    const t = today(), from = P.add(t, -28); let m = 3;
+    const all = [...allSessions().map((s) => { const q = status(s); return { d: s.date, ok: q.done, miss: q.skipped ? 0.25 : 0.5 }; }), ...allLifts().map((x) => ({ d: x.date, ok: lifted(x), miss: 0.25 }))];
+    for (const x of all.sort((p, q) => (p.d < q.d ? -1 : 1))) if (x.d >= from && (x.d < t || (x.d === t && x.ok))) m = Math.min(5, Math.max(1, m + (x.ok ? 0.5 : -x.miss)));
+    return m;
+  }
+  const HEART = "M8 14.500C3 10.500.8 8 .8 5.200A3.800 3.800 0 0 1 8 3.500a3.800 3.800 0 0 1 7.200 1.700C15.200 8 13 10.500 8 14.500Z";
+  const hearts = (m) => `<svg viewBox="0 0 88 16" role="img" aria-label="${Math.round(m * 2) / 2} of 5 hearts"><defs>${[0, 1, 2, 3, 4].map((i) => `<clipPath id="h${i}"><rect width="${Math.max(0, Math.min(1, m - i)) * 16}" height="16"/></clipPath>`).join("")}</defs>${[0, 1, 2, 3, 4].map((i) => `<g transform="translate(${i * 18})"><path d="${HEART}" fill="#d8d5d6"/><path d="${HEART}" fill="#f0506e" clip-path="url(#h${i})"/></g>`).join("")}</svg>`;
+  let talk = 0;
+  function capybara(s, st, x, w, left) {
+    const t = today(), m = mood(), ill = S.care[t] === "rest", done = left < 0 || (s && st.done);
+    const pose = left < 0 ? "cheer" : ill ? "sleep" : !s ? "bath" : done ? (x && !lifted(x) ? "lift" : "cheer") : P.isReps(s.type) ? "reps" : s.type;
+    const weekly = left < 0 ? "We ran New York! I am so proud of you." : w && w.kind === "block" ? WEEKLY[w.n - 1] : BASELY[((w ? w.n : 1) - 1) % BASELY.length];
+    const daily = { sleep: "Shh, we are resting. Getting better comes first.", bath: "Rest day. The bath is warm and so am I.", cheer: "You did it! Happy dance.", lift: "Run done. Now let's pick up something heavy.",
+      reps: "Rep day! Quick feet, calm face.", easy: S.care[t] ? "Nice and gentle today. I will match your pace." : "Easy day. Slow enough to tell me a story.", longrun: "Long run! I packed snacks. Did you?", race: "Race day! See you in Central Park." }[pose];
+    const lines = (pose === "sleep" || (pose === "cheer" && left >= 0) ? [daily, weekly] : [weekly, daily]).concat(m < 2 ? "I miss our runs. One easy one and I am all smiles." : "Every run or lift you finish cheers me up. Being ill never makes me sad.");
+    return `<div class="perch"><div class="say"><p id="line" aria-live="polite">${lines[talk % lines.length]}</p><span class="mood">${hearts(m)}</span></div>
+      <button type="button" class="pet" data-act="pet" data-lines="${esc(JSON.stringify(lines))}" aria-label="Pet ${esc(S.capy)}">${window.Capy(pose, m)}<svg class="love" viewBox="0 0 16 16" aria-hidden="true"><path d="${HEART}" fill="#f0506e"/></svg></button></div>`;
+  }
+
+  // ---------- home: how far to go, today in one line, her numbers ----------
+  function home() {
+    const t = today(), left = P.between(t, P.RACE), w = weekOf(t), n = w && w.kind === "block" ? w.n : left < 0 ? 18 : 0, list = runs();
+    const s = w && w.sessions.find((x) => x.date === t), st = s && status(s), x = w && w.lifts.find((q) => q.date === t);
+    const big = left > 14 ? dial(n, Math.ceil(left / 7), "weeks to go") : left > 0 ? dial(n, left, left === 1 ? "day to go" : "days to go") : dial(n, left ? "Done" : "Today", left ? "26.2 miles" : "race day");
+    const next = allSessions().find((q) => q.date > t);
+    const day = left < 0 ? `<h2>You ran New York</h2><p>Take two weeks before you run hard again. Every run is saved in your log.</p>`
+      : s ? `<h2>Today</h2><strong class="word">${st.done ? "Done" : CALL[s.type]}</strong><p class="what">${esc(s.title)}</p><p>${esc(s.why)}</p>`
+      : `<h2>Today</h2><strong class="word">Rest</strong><p>${S.care[t] ? "Rest until you feel better." : "Rest is when your body gets stronger."}</p>${next ? `<p class="dim">${fmt(next.date, { weekday: "long" })}: ${esc(next.title)}</p>` : ""}`;
+    const longest = list.reduce((m, r) => Math.max(m, r.mi || 0), 0);
+    return `<div class="wrap"><div class="hometop">${head("New York City Marathon", `Sunday, November 7, 2027${left >= 0 && w ? `. ${where(w)}.` : ""}`)}${capybara(s, st, x, w, left)}</div>
+      <div class="top"><section class="card far">${big}<p>${left < 0 ? "All 18 weeks are behind you." : n ? esc(w.say) : `Base weeks for now. Your 18-week block starts ${fmt(P.BLOCK_START, { month: "long", day: "numeric" })}.`}</p></section>
+        <section class="card day1${s ? " neon" : ""}"${s ? ` style="--c:${own(s)}"` : ""}>${day}${left < 0 ? "" : `<div class="row foot"><button class="go" type="button" data-tab="today">See today</button>${x ? `<span class="with">${ICON}${lifted(x) ? "Lifting done" : "Lifting too"}</span>` : ""}</div>`}</section></div>
+      <section class="card"><h2>Your numbers</h2><dl class="nums">
+        ${stat("Marathon estimate", `${P.hmm(pace.finish[0])}–${P.hmm(pace.finish[1])}`)}
+        ${stat({ "5k": "Your 5K", "10k": "Your 10K", half: "Your half marathon", full: "Your marathon" }[S.profile.raceDist], hms(S.profile.raceSec))}
+        ${stat("Longest run", longest ? mi1(longest) : "0", "mi")}
+        ${stat("Miles so far", Math.round(sum(list, "mi")), "mi")}
+        ${stat("Runs done", list.length)}
+        ${stat("Lifts done", allLifts().filter(lifted).length)}</dl></section>
+      <div class="two"><section class="card"><h2>Every week to race day</h2>${road(list, t)}</section>
+        <section class="card"><h2>Your paces</h2><ul class="paces">
+          <li style="--c:var(--easy)"><span>Easy</span><b class="num">${P.paceText(pace.easy)}</b></li>
+          <li style="--c:var(--reps)"><span>Reps</span><b class="num">${P.mmss(pace.short[0])}–${P.mmss(pace.long[1])}</b></li>
+          <li style="--c:var(--run)"><span>Long run</span><b class="num">${P.paceText(pace.easy)}</b></li>
+          <li style="--c:var(--race)"><span>Race day</span><b class="num">${P.paceText(pace.race)}</b></li></ul><p class="dim small">Minutes per mile, worked out from your race time.</p></section></div>
+      ${S.icuKey ? "" : connect()}</div>`;
+  }
+  const hms = (q) => `${q >= 3600 ? Math.floor(q / 3600) + ":" : ""}${q >= 3600 ? String(Math.floor(q % 3600 / 60)).padStart(2, "0") : Math.floor(q / 60)}:${String(Math.round(q % 60)).padStart(2, "0")}`;
+  const connect = () => `<div class="msg row apart"><p>Connect intervals.icu and your runs log themselves.</p><button type="button" data-act="connect">Connect</button></div>`;
+  /** One bar a week from her first week to the race: the plan behind, what she ran in front. */
+  function road(list, t) {
+    const run = (w) => sum(inWeek(list, w.monday), "min"), top = Math.max(60, ...weeks.map((w) => Math.max(w.minutes, run(w)))), cur = P.monday(t);
+    const done = weeks.filter((w) => w.monday <= cur), total = sum(done.map((w) => ({ m: run(w) })), "m");
+    return `<div class="road" role="img" aria-label="${done.length} of ${weeks.length} weeks started, ${P.durText(Math.round(total))} run so far">${weeks.map((w) => `<i class="${w.monday === cur ? "now" : ""}${w.race ? " race" : ""}" style="height:${w.race ? 100 : Math.max(6, w.minutes / top * 100).toFixed(1)}%"><u style="height:${w.race ? 0 : Math.min(100, run(w) / Math.max(1, w.minutes) * 100).toFixed(1)}%"></u></i>`).join("")}</div>
+      <div class="row apart small dim"><span>${md(weeks[0].monday)}</span><span class="key"><i class="a"></i>You ran <i class="b"></i>Planned</span><span>Nov 7</span></div>`;
+  }
+
+  // ---------- today ----------
+  function liftRow(x) {
+    return `<button type="button" class="lift${lifted(x) ? " ok" : ""}" data-open="${x.id}">${ICON}<span><b>${esc(x.title)}</b><span class="dim small">${lifted(x) ? "Lifting done" : `Lifting, about ${x.min} min${x.light ? ", light" : ""}`}</span></span></button>`;
+  }
+  function todayView() {
     const t = today(), left = P.between(t, P.RACE), w = weekOf(t);
-    if (left < 0) return `<div class="wrap">${head("New York City Marathon", "Overview")}<section class="card call"><p class="dim">The call</p><strong class="word">REST</strong><p>You did it. Take two weeks before you run hard again. Every run is saved in your log.</p></section></div>`;
-    const n = w && w.kind === "block" ? w.n : 0;
-    const s = w && w.sessions.find((x) => x.date === t), st = s && status(s);
-    const next = allSessions().find((x) => x.date > t);
-    const call = s ? `<strong class="word">${st.done ? "DONE" : CALL[s.type]}</strong>
-        <p class="what">${esc(s.title)}</p>
-        <p class="dim">${s.type === "race" ? "26.2 miles" : `${P.durText(s.min)}, about ${about(s)} miles`}. ${esc(P.TYPES[s.type].feel)}</p>${bars(s)}${steps(s)}
-        <div class="row"><button class="go" type="button" data-open="${s.id}">${st.done ? "See your run" : "Open workout"}</button></div>`
-      : `<strong class="word">REST</strong><p>No running today. This is when your legs get stronger.</p>
-        ${next ? `<p class="dim">Next, ${fmt(next.date, { weekday: "long" })}</p><p class="what"><i style="background:${own(next)}"></i>${esc(next.title)}</p>${bars(next)}<div class="row"><button type="button" data-open="${next.id}">Open workout</button></div>` : ""}`;
-    const mine = inWeek(runs(), P.monday(t));
-    const planned = w ? w.sessions : [];
-    const doneN = planned.filter((x) => status(x).done).length;
-    const plannedMi = Math.round(planned.reduce((a, x) => a + P.miles(x, pace), 0));
-    const longest = runs().reduce((m, r) => Math.max(m, r.mi || 0), 0);
+    if (left < 0) return `<div class="wrap">${head("Today")}<section class="card"><strong class="word">Rest</strong><p>You did it. Take two weeks before you run hard again.</p></section></div>`;
+    const s = w && w.sessions.find((x) => x.date === t), st = s && status(s), off = w && w.off.find((x) => x.date === t), next = allSessions().find((x) => x.date > t);
+    const main = s ? `<section class="card neon" style="--c:${own(s)}"><strong class="word">${st.done ? "Done" : CALL[s.type]}</strong>
+        <p class="what">${esc(s.title)}</p><p>${esc(s.why)}</p>${bars(s)}${steps(s)}<p><b>How it should feel:</b> ${esc(P.TYPES[s.type].feel)}</p>
+        <div class="row foot"><button class="go" type="button" data-open="${s.id}">${st.done ? "See your run" : "Log this run"}</button></div></section>`
+      : `<section class="card"><strong class="word">Rest</strong><p>${off ? "Rest until you feel better. This run is off your plan, and there is no need to make it up." : "No running today. Rest is when your body gets stronger."}</p>
+        ${next ? `<h2>Next, ${fmt(next.date, { weekday: "long" })}</h2><p class="what"><i style="background:${own(next)}"></i>${esc(next.title)}</p>${bars(next)}<div class="row foot"><button type="button" data-open="${next.id}">Open workout</button></div>` : ""}</section>`;
+    const planned = w ? w.sessions : [], mine = inWeek(runs(), P.monday(t));
     // Two of the last two rep days felt too hard: offer slower reps, never apply it alone.
     const lastReps = allSessions().filter((x) => P.isReps(x.type) && x.date <= t && status(x).done && status(x).feel).slice(-2);
     const tooHard = lastReps.length === 2 && lastReps.every((x) => status(x).feel === "hard") && S.profile.adjAt !== lastReps[1].id;
-    const toGo = left === 0 ? dial(n, "Today", "race day") : left < 15 ? dial(n, left, left === 1 ? "day to go" : "days to go") : dial(n, Math.ceil(left / 7), "weeks to go");
     const top = Math.max(60, ...planned.map((x) => x.min));
     const strip = [...Array(7)].map((_, i) => {
-      const d = P.add(P.monday(t), i), x = planned.find((q) => q.date === d), nm = `<span>${wd(d)[0]}</span>`, now = d === t ? " now" : "";
-      if (!x) return `<div class="${now}"><i class="none"></i>${nm}</div>`;
+      const d = P.add(P.monday(t), i), x = planned.find((q) => q.date === d), l = w && w.lifts.find((q) => q.date === d), nm = `<span>${wd(d)[0]}</span>`, now = d === t ? " now" : "", mark = `<em>${l ? ICON : ""}</em>`;
+      if (!x) return `<div class="${now}">${mark}<i class="none"></i>${nm}</div>`;
       const ok = status(x).done, race = x.type === "race";
-      return `<button type="button" class="${now}${ok ? " ok" : ""}" data-open="${x.id}" aria-label="${fmt(d, { weekday: "long" })}: ${esc(x.title)}${ok ? ", done" : ""}"><i style="height:${race ? 100 : Math.max(12, Math.round(x.min / top * 100))}%;background:${own(x)}"></i>${nm}</button>`;
+      return `<button type="button" class="${now}${ok ? " ok" : ""}" data-open="${x.id}" aria-label="${fmt(d, { weekday: "long" })}: ${esc(x.title)}${ok ? ", done" : ""}${l ? ", and lifting" : ""}">${mark}<i style="height:${race ? 100 : Math.max(12, Math.round(x.min / top * 100))}%;background:${own(x)}"></i>${nm}</button>`;
     }).join("");
-    return `<div class="wrap">${head(fmt(t, { weekday: "long", month: "long", day: "numeric" }), "Overview", chipFor(w))}
+    const lift = w && w.lifts.find((x) => x.date === t);
+    return `<div class="wrap">${head(fmt(t, { weekday: "long", month: "long", day: "numeric" }), where(w))}
+        ${S.care[t] ? `<div class="msg row apart"><p><b>${S.care[t] === "rest" ? "You are resting." : "Today is toned down."}</b> ${careEnd()}</p><button type="button" data-act="better">${S.care[t] === "rest" ? "I feel better" : "Back to the full plan"}</button></div>`
+        : S.ask && S.asked !== t && !(st && st.done) ? `<div class="msg row apart"><p><b>How do you feel today?</b></p><div class="row"><button type="button" data-act="good">Good</button><button type="button" data-act="unwell">Not great</button></div></div>` : ""}
         ${tooHard ? `<div class="msg stack"><p><b>Your last two rep days felt too hard.</b> Reps should feel controlled, so let's slow them by 10 seconds a mile.</p><div class="row"><button class="go" type="button" data-act="slow" data-id="${lastReps[1].id}">Slow my reps</button><button type="button" data-act="noslow" data-id="${lastReps[1].id}">Keep them</button></div></div>` : ""}
-        <div class="ov"><section class="card call${s ? " neon" : ""}"${s ? ` style="--c:${own(s)}"` : ""}><p class="dim">Today's call</p>${call}</section>
-          <div class="sidecol"><section class="card count">${toGo}<div class="stack"><h2>New York City Marathon</h2><p class="dim">Sunday, November 7, 2027</p><p>${n ? esc(w.say) : `Your 18-week block starts ${fmt(P.BLOCK_START, { month: "long", day: "numeric" })}. Base weeks until then.`}</p></div></section>
-          <section class="card"><div class="row apart"><h2>This week</h2><button class="quiet" type="button" data-tab="calendar">Calendar</button></div><div class="strip">${strip}</div><p class="small dim">${doneN} of ${planned.length} done</p></section></div></div>
-        <section class="stats" aria-label="Your numbers">
-          <div><span class="dim">This week</span><span class="num">${mi1(sum(mine, "mi"))} <small>of ${plannedMi} mi</small></span></div>
-          <div><span class="dim">Longest run</span><span class="num">${longest ? mi1(longest) : "0"} <small>mi</small></span></div>
-          <div><span class="dim">Easy pace</span><span class="num">${P.paceText(pace.easy)}</span></div>
-          <div><span class="dim">Marathon estimate</span><span class="num">${P.hmm(pace.finish[0])}–${P.hmm(pace.finish[1])}</span></div>
-        </section>
-        ${S.icuKey ? `<section class="card">${syncRow()}</section>` : `<div class="msg row apart"><p>Connect intervals.icu and your runs log themselves.</p><button type="button" data-act="connect">Connect</button></div>`}
-      </div>`;
+        <div class="ov">${main}<div class="sidecol">
+          ${lift ? `<section class="card"><h2>Then lift</h2>${liftRow(lift)}<p>${esc(lift.why)} ${s ? "Run first, then lift a few hours later if you can." : ""}</p></section>` : ""}
+          <section class="card"><div class="row apart"><h2>This week</h2><button class="quiet" type="button" data-tab="calendar">Calendar</button></div><div class="strip">${strip}</div><p class="dim">${planned.filter((x) => status(x).done).length} of ${plural(planned.length, "run")} done, ${mi1(sum(mine, "mi"))} of ${Math.round(planned.reduce((q, x) => q + P.miles(x, pace), 0))} miles</p></section>
+          ${S.icuKey ? `<section class="card">${syncRow()}</section>` : ""}</div></div>
+        ${S.care[t] || (S.ask && S.asked !== t && !(st && st.done)) ? "" : `<div><button class="quiet" type="button" data-act="unwell">Not feeling well?</button></div>`}</div>`;
   }
+  const careEnd = () => { const d = Object.keys(S.care).filter((k) => k >= today()).sort().at(-1); return d && d > today() ? `The full plan is back ${fmt(P.add(d, 1), { weekday: "long", month: "short", day: "numeric" })}.` : "The full plan is back tomorrow."; };
+
+  // ---------- not feeling well ----------
+  // "ease" makes runs short and easy and lifts light; "rest" takes them off.
+  // After being ill, the next days come back easy rather than straight into reps.
+  function toned(how, span) {
+    const t = today(), s = allSessions().find((x) => x.date === t), from = s && status(s).done ? P.add(t, 1) : t, lvl = how === "ill" ? "rest" : "ease";
+    const care = Object.fromEntries(Object.entries(S.care).filter(([d]) => d < from));
+    const last = span === "week" ? P.add(P.monday(from), 6) : from;
+    for (let d = from; d <= last; d = P.add(d, 1)) care[d] = lvl;
+    if (lvl === "rest") for (let i = 1; i <= (span === "week" ? 3 : 1); i++) care[P.add(last, i)] = "ease";
+    delete care[P.RACE];
+    return { care, from, last };
+  }
+  function openCare() {
+    const t = today(), s = allSessions().find((x) => x.date === t), late = s && status(s).done;
+    const opt = (n, v, b, sub, on) => `<label><input type="radio" name="${n}" value="${v}" ${on ? "checked" : ""}><span>${b}${sub ? `<small>${sub}</small>` : ""}</span></label>`;
+    sheet.innerHTML = `<form class="sheet" id="careform"><div class="row apart"><h2 id="sheet-title">Not feeling well</h2><button class="quiet" type="button" data-close>Close</button></div>
+      <fieldset><legend>What is it?</legend><div class="pick tall">${opt("how", "tired", "Tired or sore", "Runs get short and easy", true)}${opt("how", "cold", "A head cold", "Runs get short and easy")}${opt("how", "ill", "Fever, chest or stomach", "Full rest, then an easy return")}</div></fieldset>
+      <fieldset><legend>For how long?</legend><div class="pick">${opt("span", "day", late ? "Just tomorrow" : "Just today", "", true)}${opt("span", "week", "Rest of the week")}</div></fieldset>
+      <div class="stack"><h3>What changes</h3><ul class="steps" id="carelist"></ul></div>
+      <p class="dim">Pain that changes how you run needs rest and a physio or doctor. Chest pain, trouble breathing or fainting needs a doctor right away.</p>
+      <div class="row"><button class="go">Change my plan</button></div></form>`;
+    const f = $("#careform", sheet), val = (n) => $(`[name=${n}]:checked`, f).value;
+    const show = () => {
+      const { care, from } = toned(val("how"), val("span")), before = P.build(S.profile, S.start, S.moves), after = P.build(S.profile, S.start, S.moves, care);
+      const rows = before.flatMap((w) => [...w.sessions, ...w.lifts]).filter((x) => x.date >= from && care[x.date] && x.type !== "race").sort((q, z) => (q.date < z.date ? -1 : 1)).map((x) => {
+        const now = after.flatMap((w) => [...w.sessions, ...w.lifts]).find((q) => q.id === x.id), nm = x.type === "lift" ? "lifting" : x.title;
+        return `<li><b>${wd(x.date)} ${P.day(x.date).getDate()}</b><span>${now ? (x.type === "lift" ? "Light lifting" : `${esc(now.title)}, not ${esc(nm)}`) : `Rest, no ${esc(nm)}`}</span></li>`;
+      });
+      $("#carelist", f).innerHTML = rows.join("") || `<li><b>Nothing</b><span>That day is already a rest day.</span></li>`;
+    };
+    f.onchange = show; show();
+    f.onsubmit = (e) => { e.preventDefault(); S.care = toned(val("how"), val("span")).care; S.asked = t; save(); rebuild(); sheet.close(); draw(); toast(`Your plan is toned down.${S.icuKey ? " Send it to your watch again to update it." : ""}`); };
+    if (!sheet.open) sheet.showModal();
+    sheet.scrollTop = 0;
+  }
+
   const syncRow = () => `<div class="stack"><div class="row"><button type="button" data-act="sync">Get my latest runs</button><button type="button" data-act="push">Send next 7 days to my watch</button></div>
     <p class="small dim">${S.lastSync ? `Last updated ${new Date(S.lastSync).toLocaleString("en-US", { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" })}.` : "Not updated yet."} Workouts go to your watch through intervals.icu.</p>${blocked()}</div>`;
   const blocked = () => S.hidden ? `<p class="msg small">${plural(S.hidden, "run")} came from Strava, and Strava does not let intervals.icu share the details. Connect your watch straight to intervals.icu to fix this.</p>` : "";
 
-  /** The week as seven columns; on a phone the same seven days stack. */
+  /** The week as seven columns; on a phone the same seven days stack. Each card says why. */
   function weekGrid(w) {
     let out = "";
     for (let i = 0; i < 7; i++) {
-      const d = P.add(w.monday, i), list = w.sessions.filter((s) => s.date === d);
-      const cards = d < S.start ? "" : list.map((s) => {
-        const st = status(s);
-        const word = st.done ? (st.mi ? `Done, ${mi1(st.mi)} mi` : "Done") : st.skipped ? "Skipped" : st.missed ? "Missed" : s.type === "race" ? "26.2 mi" : P.durText(s.min);
-        return `<button type="button" class="ses${st.done ? " ok" : ""}${st.skipped || st.missed ? " off" : ""}" style="--c:${own(s)}" data-open="${s.id}"><span class="dim small">${esc(P.TYPES[s.type].label)}</span><b>${esc(P.isReps(s.type) ? s.title.replace(" reps", "") : s.type === "race" ? "NYC Marathon" : P.durText(s.min))}</b>${bars(s, true)}<span class="small">${s.type === "easy" || s.type === "longrun" ? (st.done || st.skipped || st.missed ? word : s.racePart ? `${s.racePart} min at race pace` : `about ${about(s)} mi`) : word}</span></button>`;
-      }).join("") || `<p class="dim restday">Rest</p>`;
-      out += `<div class="col${d === today() ? " now" : ""}"><p class="dn"><b>${wd(d)}</b> <span class="dim">${P.day(d).getDate()}</span></p>${cards}</div>`;
+      const d = P.add(w.monday, i), old = d < S.start, s = !old && w.sessions.find((x) => x.date === d), l = w.lifts.find((x) => x.date === d);
+      let card = `<p class="restday"><b>Rest</b><span class="dim small">${old ? "Before you started." : w.off.some((x) => x.date === d) ? "Off your plan while you get better." : "Your body gets stronger on days like this."}</span></p>`;
+      if (s) {
+        const st = status(s), word = st.done ? (st.mi ? `Done, ${mi1(st.mi)} mi` : "Done") : st.skipped ? "Skipped" : st.missed ? "Missed" : s.type === "race" ? "26.2 mi" : P.isReps(s.type) ? P.durText(s.min) : `about ${about(s)} mi`;
+        card = `<button type="button" class="ses${st.done ? " ok" : ""}${st.skipped || st.missed ? " off" : ""}" style="--c:${own(s)}" data-open="${s.id}"><span class="small dim">${esc(P.TYPES[s.type].label)}</span><b>${esc(P.isReps(s.type) ? s.title.replace(" reps", "") : s.type === "race" ? "NYC Marathon" : P.durText(s.min))}</b>${bars(s, true)}<span class="small meta">${word}</span><span class="small why">${esc(s.why)}</span></button>`;
+      }
+      out += `<div class="col${d === today() ? " now" : ""}"><p class="dn"><b>${wd(d)}</b> <span class="dim">${P.day(d).getDate()}</span></p><div class="stack">${card}${l ? `<button type="button" class="lift${lifted(l) ? " ok" : ""}" data-open="${l.id}">${ICON}<span><b>${lifted(l) ? "Lifted" : "Lift"}</b><span class="dim small">${esc(l.title)}</span></span></button>` : ""}</div></div>`;
     }
     return `<div class="cols">${out}</div>`;
   }
@@ -144,8 +250,8 @@
     const block = weeks.filter((x) => x.kind === "block");
     const top = Math.max(...block.map((x) => x.minutes));
     const cur = P.monday(today());
-    return `<div class="wrap">${head("Calendar", `${md(w.monday)} – ${md(P.add(w.monday, 6))}`, chipFor(w))}
-      <div class="row apart"><p>${esc(w.race ? "Everything short. Sleep, eat and stay off your feet." : w.say)} <span class="dim">${w.race ? "Race on Sunday." : `${P.durText(w.minutes)}, about ${Math.round(w.sessions.reduce((q, s) => q + P.miles(s, pace), 0))} miles.`}</span></p>
+    return `<div class="wrap">${head(`${md(w.monday)} – ${md(P.add(w.monday, 6))}`, where(w))}
+      <div class="row apart"><p>${esc(w.race ? "Everything short. Sleep, eat and stay off your feet." : w.say)} <span class="dim">${w.race ? "Race on Sunday." : `${P.durText(w.minutes)}, about ${plural(Math.round(w.sessions.reduce((q, s) => q + P.miles(s, pace), 0)), "mile")}.`}</span></p>
         <div class="row"><button type="button" data-week="${i - 1}" ${i ? "" : "disabled"}>Earlier</button><button type="button" data-week="now">This week</button><button type="button" data-week="${i + 1}" ${i < weeks.length - 1 ? "" : "disabled"}>Later</button></div></div>
       ${weekGrid(w)}
       <section class="card"><h2>All 18 weeks</h2><p class="dim">Taller means more running. Every fourth week drops so you can recover. Tap a week to see it.</p>
@@ -170,17 +276,24 @@
       const s = allSessions().find((x) => x.date >= t && (k === "race" ? x.racePart : x.type === k)) || allSessions().find((x) => (k === "race" ? x.racePart : x.type === k));
       return `<section class="card kind" style="--c:${k === "race" ? "var(--race)" : own({ type: k })}"><h2>${k === "race" ? "Race pace" : P.TYPES[k].label}</h2>${s ? bars(s) : ""}
         <p class="num pace">${P.paceText(pace[pk])} <small>per mile</small></p>
-        <p>${esc(why)}</p><p class="feel"><b>How it should feel:</b> ${esc(k === "race" ? "Easy at first, honest work by the end." : P.TYPES[k].feel)}</p>
+        <p>${esc(why)}</p><p><b>How it should feel:</b> ${esc(k === "race" ? "Easy at first, honest work by the end." : P.TYPES[k].feel)}</p>
         ${s ? `<div><button type="button" data-open="${s.id}">${s.date >= t ? "Next" : "Example"}: ${md(s.date)}, ${esc(s.title)}</button></div>` : ""}</section>`;
     };
-    return `<div class="wrap">${head("Sessions", "Six kinds of run", "Norwegian singles")}
+    return `<div class="wrap">${head("Sessions", "Six kinds of run and two kinds of lifting. This way of training is called Norwegian singles.")}
       <section class="card tint"><h2>Finish every rep day able to do two more</h2><p>That is the whole idea: one run a day, up to two days a week of reps at a pace you control, and everything else easy. If you are racing the reps, slow down.</p></section>
       <div class="kinds">${["easy", "longrun", "short", "medium", "long", "race"].map(kind).join("")}</div>
+      ${liftCard(t)}
       <section class="card"><h2>When life gets in the way</h2><ul class="steps">
         <li><b>Missed one</b><span>Skip it and carry on. Never squeeze two workouts into one day to catch up.</span></li>
         <li><b>Bad day</b><span>Open the workout and move it, or do the time as an easy run.</span></li>
         <li><b>Hot or hilly</b><span>Ignore the pace. Go by how it should feel.</span></li>
-        <li><b>Sick or sore</b><span>Rest. Pain that changes how you run needs a doctor or physio, not a workout.</span></li></ul></section></div>`;
+        <li><b>Sick or sore</b><span>Tell the app and it tones your plan down. Pain that changes how you run needs a doctor or physio.</span></li></ul><div><button type="button" data-act="unwell">Not feeling well</button></div></section></div>`;
+  }
+
+  function liftCard(t) {
+    const all = allLifts(), two = [0, 1].map((n) => all.find((x) => x.n === n && x.date >= t && !x.light) || all.find((x) => x.n === n)).filter(Boolean);
+    return two.length ? `<section class="card"><h2>Lifting</h2><p>It goes on rep days, after the run, so your easy days stay easy. If you already have lifts you like, do those and mark them done.</p>
+      <div class="two">${two.map((x) => `<div class="stack"><h3>${esc(x.title)}</h3><ul class="steps wide">${x.moves.map(([m, q]) => `<li><span>${m}</span><b>${q}</b></li>`).join("")}</ul></div>`).join("")}</div><p class="dim">${P.TYPES.lift.feel}</p></section>` : "";
   }
 
   // ---------- log ----------
@@ -198,11 +311,8 @@
       const inner = `<span class="d">${wd(r.date)}<span>${md(r.date)}</span></span><span class="t"><b>${esc(main ? s.title : r.name || "Run")}</b><span class="small dim">${esc([r.min ? P.durText(Math.round(r.min)) : "", r.mi && r.min ? `${P.mmss(r.min * 60 / r.mi)} per mile` : "", r.hr ? `${Math.round(r.hr)} bpm` : "", l.feel ? FEEL[l.feel] : ""].filter(Boolean).join(", "))}</span>${l.note ? `<span class="small" style="display:block">${esc(l.note)}</span>` : ""}</span>${main ? bars(s, true) : "<span></span>"}<span class="s ok">${r.mi ? mi1(r.mi) + " mi" : ""}</span>`;
       return main ? `<button type="button" class="day" data-open="${s.id}">${inner}</button>` : `<div class="day">${inner}</div>`;
     }).join("");
-    return `<div class="wrap">${head("What you ran", "Training log", `${last4.length} runs in 4 weeks`)}<section class="card">${S.icuKey ? syncRow() : `<p>Open any workout and mark it done, or connect intervals.icu and it fills in by itself.</p><div><button type="button" data-act="connect">Connect intervals.icu</button></div>`}</section>
-      <section class="stats" aria-label="Last four weeks"><div><span class="dim">Runs, 4 weeks</span><span class="num">${last4.length}</span></div>
-        <div><span class="dim">Miles, 4 weeks</span><span class="num">${mi1(sum(last4, "mi"))}</span></div>
-        <div><span class="dim">Time, 4 weeks</span><span class="num">${P.durText(Math.round(sum(last4, "min")))}</span></div>
-        <div><span class="dim">Longest run</span><span class="num">${mi1(list.reduce((m, r) => Math.max(m, r.mi || 0), 0))} <small>mi</small></span></div></section>
+    return `<div class="wrap">${head("Log", "What you have done so far")}<section class="card">${S.icuKey ? syncRow() : `<p>Open any workout and mark it done, or connect intervals.icu and it fills in by itself.</p><div><button type="button" data-act="connect">Connect intervals.icu</button></div>`}</section>
+      <section class="card"><h2>Last four weeks</h2><dl class="nums four">${stat("Runs", last4.length)}${stat("Miles", mi1(sum(last4, "mi")))}${stat("Time", P.durText(Math.round(sum(last4, "min"))))}${stat("Lifts", allLifts().filter((x) => lifted(x) && x.date > P.add(today(), -28)).length)}</dl></section>
       <section class="card"><h2>Weeks against the plan</h2><div class="hist">${rows.map(({ w, mi, plan }) => {
         const by = [...Array(7)].map((_, k) => sum(list.filter((r) => r.date === P.add(w.monday, k)), "min")), hi = Math.max(1, ...by);
         return `<div><span>${md(w.monday)}</span><span class="bar"><i style="width:${Math.min(100, plan ? mi / plan * 100 : 0)}%"></i></span><span>${mi1(mi)} of ${Math.round(plan)} mi</span><span class="days" aria-hidden="true">${by.map((m, k) => { const x = w.sessions.find((q) => q.date === P.add(w.monday, k)); return `<i style="height:${m ? Math.max(14, m / hi * 100) : 6}%${m && x ? `;background:${own(x)}` : ""}"></i>`; }).join("")}</span></div>`; }).join("")}</div></section>
@@ -211,17 +321,34 @@
 
   // ---------- one workout ----------
   const sheet = $("#sheet");
+  function openLift(id) {
+    const x = allLifts().find((q) => q.id === id); if (!x) return;
+    const w = weekOf(x.date), done = lifted(x), mine = (S.log[id] || {}).done;
+    const free = [...Array(7)].map((_, i) => P.add(w.monday, i)).filter((d) => d >= S.start), hard = (d) => w.sessions.some((s) => s.date === P.add(d, 1) && s.type === "longrun");
+    sheet.innerHTML = `<div class="sheet"><div class="row apart"><p class="dim">${fmt(x.date, { weekday: "long", month: "long", day: "numeric" })}</p><button class="quiet" type="button" data-close>Close</button></div>
+      <div class="stack"><h2 id="sheet-title" class="big">${esc(x.title)}</h2><p class="dim">Lifting. About ${x.min} min${x.light ? ", light" : ""}.</p></div>
+      <p><b>Why:</b> ${esc(x.why)}</p><ul class="steps wide">${x.moves.map(([m, q]) => `<li><span>${m}</span><b>${q}</b></li>`).join("")}</ul>
+      <p><b>How it should feel:</b> ${P.TYPES.lift.feel} Your own lifts are fine too.</p>
+      ${x.date <= today() ? `<div class="row">${!done ? `<button class="go" type="button" data-act="liftdone" data-id="${id}">Mark it done</button>` : mine ? `<button type="button" data-act="undo" data-id="${id}">Not done after all</button>` : `<p class="msg">Done. From intervals.icu.</p>`}</div>` : ""}
+      ${done ? "" : `<div><label for="move">Move to another day this week</label><select id="move">${free.map((d) => `<option value="${d}" ${d === x.date ? "selected" : ""} ${S.care[d] === "rest" || w.lifts.some((q) => q !== x && q.date === d) ? "disabled" : ""}>${fmt(d, { weekday: "long" })}${hard(d) ? " (day before your long run)" : ""}</option>`).join("")}</select></div>`}</div>`;
+    const m = $("#move", sheet);
+    if (m) m.onchange = () => { if (id === "lift-" + m.value) delete S.moves[id]; else S.moves[id] = m.value; save(); rebuild(); sheet.close(); draw(); toast(`Moved to ${fmt(m.value, { weekday: "long" })}.`); };
+    if (!sheet.open) sheet.showModal();
+    sheet.scrollTop = 0;
+  }
   function openSession(id) {
+    if (id.startsWith("lift-")) return openLift(id);
     const s = find(id); if (!s) return;
     const st = status(s), l = S.log[id] || {}, w = weekOf(s.date);
     const free = w ? [...Array(7)].map((_, i) => P.add(w.monday, i)).filter((d) => d >= S.start) : [];
     const canMove = s.type !== "race" && !st.done;
     const opt = (v, t) => `<label><input type="radio" name="feel" value="${v}" ${l.feel === v ? "checked" : ""}><span>${t}</span></label>`;
     sheet.innerHTML = `<div class="sheet"><div class="row apart"><p class="dim">${fmt(s.date, { weekday: "long", month: "long", day: "numeric" })}</p><button class="quiet" type="button" data-close>Close</button></div>
-      <div class="stack"><h2 id="sheet-title" style="font-size:30px;font-weight:400">${esc(s.title)}</h2><p>${s.type === "race" ? "26.2 miles" : `${P.TYPES[s.type].label}. ${P.durText(s.min)}, about ${about(s)} miles.`}</p></div>
+      <div class="stack"><h2 id="sheet-title" class="big">${esc(s.title)}</h2><p class="dim">${s.type === "race" ? "" : P.TYPES[s.type].label + ". "}${size(s)}.</p></div>
+      <p><b>Why:</b> ${esc(s.why)}</p>
       ${bars(s)}${steps(s)}
-      <p class="feel"><b>How it should feel:</b> ${esc(P.TYPES[s.type].feel)}${P.isReps(s.type) ? " Stop with two more reps in you." : ""}</p>
-      ${s.min >= 90 ? `<p class="feel"><b>Bring food and water:</b> a gel or chews about every 30 to 40 minutes. Practise with what you will use on race day.</p>` : ""}
+      <p><b>How it should feel:</b> ${esc(P.TYPES[s.type].feel)}${P.isReps(s.type) ? " Stop with two more reps in you." : ""}</p>
+      ${s.min >= 90 ? `<p><b>Bring food and water:</b> a gel or chews about every 30 to 40 minutes. Practise with what you will use on race day.</p>` : ""}
       ${st.synced ? `<p class="msg"><b>Done.</b> ${P.durText(Math.round(st.min))}${st.mi ? `, ${mi1(st.mi)} miles` : ""}${st.hr ? `, ${Math.round(st.hr)} bpm average` : ""}. From intervals.icu.</p>` : ""}
       ${s.date <= today() ? `<form class="form" id="logform" novalidate>
         <h3>${st.done ? "How did it go?" : "Mark it done"}</h3>
@@ -230,7 +357,7 @@
         <div><label for="lnote">Note</label><input id="lnote" maxlength="200" placeholder="Optional" value="${esc(l.note || "")}"></div>
         <p class="msg bad" id="lerr" hidden></p>
         <div class="row"><button class="go">Save</button>${st.done && !st.synced ? `<button type="button" data-act="undo" data-id="${id}">Not done after all</button>` : !st.done ? `<button type="button" data-act="${st.skipped ? "unskip" : "skip"}" data-id="${id}">${st.skipped ? "Undo skip" : "I skipped it"}</button>` : ""}</div></form>` : ""}
-      ${canMove ? `<div><label for="move">Move to another day this week</label><select id="move" data-id="${id}">${free.map((d) => { const o = w.sessions.find((x) => x.date === d && x.id !== id); return `<option value="${d}" ${d === s.date ? "selected" : ""} ${o && (o.type === "race" || status(o).done) ? "disabled" : ""}>${fmt(d, { weekday: "long" })}${d === s.date ? "" : o ? ` (swap with ${esc(o.title)})` : " (rest day)"}</option>`; }).join("")}</select></div>` : ""}</div>`;
+      ${canMove ? `<div><label for="move">Move to another day this week</label><select id="move" data-id="${id}">${free.map((d) => { const o = w.sessions.find((x) => x.date === d && x.id !== id); return `<option value="${d}" ${d === s.date ? "selected" : ""} ${S.care[d] === "rest" || (o && (o.type === "race" || status(o).done)) ? "disabled" : ""}>${fmt(d, { weekday: "long" })}${d === s.date ? "" : o ? ` (swap with ${esc(o.title)})` : " (rest day)"}</option>`; }).join("")}</select></div>` : ""}</div>`;
     const f = $("#logform", sheet);
     if (f) f.onsubmit = (e) => {
       e.preventDefault();
@@ -242,7 +369,7 @@
         if (bad) { const e2 = $("#lerr", f); e2.textContent = bad; e2.hidden = false; return; }
         Object.assign(out, { done: true, min, mi });
       }
-      S.log[id] = out; save(); sheet.close(); draw(); toast("Saved");
+      const was = mood(); talk = 0; S.log[id] = out; save(); sheet.close(); draw(); toast(mood() > was ? `Saved. ${S.capy} is happier.` : "Saved");
     };
     const m = $("#move", sheet);
     if (m) m.onchange = () => {
@@ -278,6 +405,7 @@
       id: String(a.id), date: String(a.start_date_local).slice(0, 10), name: String(a.name || "Run"), min: a.moving_time / 60,
       mi: a.distance > 0 ? a.distance / 1609.344 : null, hr: a.average_heartrate || null,
     }));
+    S.liftDays = list.filter((a) => /weight|strength/i.test(a.type || "") && a.start_date_local).map((a) => String(a.start_date_local).slice(0, 10));
     S.lastSync = Date.now(); save();
     return S.acts.length;
   }
@@ -312,6 +440,7 @@
       <fieldset><legend>How much do you run in a normal week now?</legend>${pick("level", [["low", "Under 15 miles"], ["mid", "15 to 25 miles"], ["high", "Over 25 miles"]], p.level)}</fieldset>
       <fieldset><legend>Days you want to run</legend>${pick("days", [[4, "4 days"], [5, "5 days"], [6, "6 days"]], p.days)}</fieldset>
       <fieldset><legend>Long run on</legend>${pick("longday", [["sat", "Saturday"], ["sun", "Sunday"]], p.longDay)}</fieldset>
+      <fieldset><legend>Days you want to lift</legend>${pick("lifts", [[0, "None"], [1, "1 day"], [2, "2 days"]], p.lifts)}</fieldset>
       <p class="msg bad" id="ferr" hidden></p>`;
   }
   function readRunner(f) {
@@ -326,7 +455,7 @@
     const per = sec / P.DIST[dist];
     if (per < 240 || per > 1200) return err("That time does not match the distance. Check both.");
     const changed = sec !== S.profile.raceSec || dist !== S.profile.raceDist;
-    return { ...S.profile, raceDist: dist, raceSec: sec, level: v("level"), days: +v("days"), longDay: v("longday"), repAdj: changed ? 0 : S.profile.repAdj };
+    return { ...S.profile, raceDist: dist, raceSec: sec, level: v("level"), days: +v("days"), longDay: v("longday"), lifts: +v("lifts"), repAdj: changed ? 0 : S.profile.repAdj };
   }
   const link = (u, t) => `<a href="${u}" target="_blank" rel="noopener noreferrer">${t}</a>`;
   const icuSteps = () => `<ol class="do">
@@ -349,20 +478,23 @@
       () => `<form class="form card" id="keyform" novalidate><h2>Connect intervals.icu</h2><p>It passes your runs from your watch to this app, and your workouts from this app to your watch.</p>${icuSteps()}<div class="row"><button class="go">Connect</button><button type="button" data-act="next">Do this later</button><button type="button" data-act="back">Back</button></div></form>`,
       () => { const w = weeks.find((x) => x.sessions.length >= 3) || weeks[0]; return `<div class="form card"><h2>You are set</h2><p>These paces come from your race time. They will feel slower than you expect, and that is on purpose.</p>
         <ul class="steps"><li><b>Easy</b><span>${P.paceText(pace.easy)} per mile, or slower</span></li><li><b>Reps</b><span>${P.mmss(pace.short[0])}–${P.mmss(pace.long[1])} per mile. Shorter reps are a little faster.</span></li><li><b>Race pace</b><span>${P.paceText(pace.race)} per mile</span></li></ul>
-        <h3>Your week looks like this</h3><ul class="steps">${w.sessions.map((s) => `<li><b>${fmt(s.date, { weekday: "long" })}</b><span>${esc(s.title)}</span></li>`).join("")}</ul>
-        <p class="feel">New to this much running, hurt, pregnant or managing a health condition? Check with your doctor before you start.</p>
-        <div class="row"><button class="go" type="button" data-act="finish">Show me today</button><button type="button" data-act="back">Back</button></div></div>`; },
+        <h3>Your week looks like this</h3><ul class="steps">${w.sessions.map((s) => `<li><b>${fmt(s.date, { weekday: "long" })}</b><span>${esc(s.title)}${w.lifts.some((x) => x.date === s.date) ? ", then lifting" : ""}</span></li>`).join("")}</ul>
+        <p class="dim">New to this much running, hurt, pregnant or managing a health condition? Check with your doctor before you start.</p>
+        <div class="row"><button class="go" type="button" data-act="finish">Open my plan</button><button type="button" data-act="back">Back</button></div></div>`; },
     ];
     return `<div class="welcome"><div class="wrap"><div class="hello"><img src="logo.png" alt="" width="76" height="68"><div><p class="mark">KONTRA</p><p class="dim">New York City Marathon 2027</p></div></div>${dots}${bodies[step]()}</div></div>`;
   }
 
   // ---------- settings ----------
   function settings() {
-    return `<div class="wrap">${head("Your plan and connections", "Settings")}<div class="two">
+    return `<div class="wrap">${head("Settings")}
+      <section class="card"><h2>Not feeling well?</h2>${Object.keys(S.care).some((d) => d >= today()) ? `<p>Your plan is toned down. ${careEnd()}</p><div><button type="button" data-act="better">${S.care[today()] === "rest" ? "I feel better" : "Back to the full plan"}</button></div>` : `<p>Tone down today or the rest of this week. Your plan picks up again by itself.</p><div><button type="button" data-act="unwell">Tone it down</button></div>`}
+        <label class="check"><input type="checkbox" id="ask" ${S.ask ? "checked" : ""}><span>Ask how I feel each day I open the app</span></label></section><div class="two">
       <form class="form card" id="runner" novalidate><h2>Your running</h2><p class="dim">Update your race time whenever you race. The paces change with it.</p>${runnerForm(S.profile)}
         ${S.profile.repAdj ? `<div class="msg row apart"><span>Reps are slowed by ${S.profile.repAdj} seconds a mile.</span><button type="button" data-act="resetadj">Undo</button></div>` : ""}
         <div><button class="go">Save</button></div></form>
       <div class="sidecol"><form class="form card" id="keyform" novalidate><h2>intervals.icu</h2>${S.icuKey ? `<p>Connected.</p>` : ""}${icuSteps()}<div class="row"><button class="go">${S.icuKey ? "Update key" : "Connect"}</button>${S.icuKey ? `<button type="button" data-act="disconnect">Disconnect</button>` : ""}</div></form>
+      <form class="form card" id="capyform" novalidate><h2>Your capybara</h2><div><label for="cname">His name</label><input id="cname" maxlength="20" autocomplete="off" value="${esc(S.capy)}"></div><div><button>Save name</button></div></form>
       <section class="form card"><h2>Backup</h2><p>Everything lives on this phone. Save a copy now and then, and before you change phones. Your API key is left out.</p><div class="row"><button type="button" data-act="backup">Save a backup</button><button type="button" data-act="restore">Restore a backup</button></div></section></div></div></div>`;
   }
 
@@ -379,16 +511,16 @@
         const d = JSON.parse(await i.files[0].text()), p = d.profile;
         if (d.v !== 1 || !/^\d{4}-\d\d-\d\d$/.test(d.start) || !P.DIST[p.raceDist] || !(p.raceSec > 0) || !["low", "mid", "high"].includes(p.level)) throw 0;
         if (S.ready && !confirm("Replace everything in the app with this backup?")) return;
-        S = { ...blank(), ...d, icuKey: S.icuKey, ready: true }; save(); rebuild(); go("overview"); toast("Backup restored");
+        S = { ...fill(d), icuKey: S.icuKey, ready: true }; save(); rebuild(); go("home"); toast("Backup restored");
       } catch { toast("That file is not a Kontra backup."); }
     };
     i.click();
   }
 
   // ---------- drawing and clicks ----------
-  const VIEWS = { overview, calendar, sessions, log, settings };
-  const NAV = [["overview", "Overview", '<rect x="3" y="3" width="7.5" height="7.5" rx="2"/><rect x="13.5" y="3" width="7.5" height="7.5" rx="2"/><rect x="3" y="13.5" width="7.5" height="7.5" rx="2"/><rect x="13.5" y="13.5" width="7.5" height="7.5" rx="2"/>'],
-    ["calendar", "Calendar", '<rect x="3" y="5" width="18" height="16" rx="3"/><path d="M3 10h18M8 3v4M16 3v4"/>'], ["sessions", "Sessions", '<path d="M2 12h4l2.5-6 4 13 3-9 2 2h4.5"/>'], ["log", "Log", '<path d="M4 6h16M4 12h16M4 18h10"/>']];
+  const VIEWS = { home, today: todayView, calendar, sessions, log, settings };
+  const NAV = [["home", "Home", '<rect x="3" y="3" width="7.5" height="7.5" rx="2"/><rect x="13.5" y="3" width="7.5" height="7.5" rx="2"/><rect x="3" y="13.5" width="7.5" height="7.5" rx="2"/><rect x="13.5" y="13.5" width="7.5" height="7.5" rx="2"/>'],
+    ["today", "Today", '<circle cx="12" cy="12" r="9"/><path d="M12 7v5l3.2 2"/>'], ["calendar", "Calendar", '<rect x="3" y="5" width="18" height="16" rx="3"/><path d="M3 10h18M8 3v4M16 3v4"/>'], ["sessions", "Sessions", '<path d="M2 12h4l2.5-6 4 13 3-9 2 2h4.5"/>'], ["log", "Log", '<path d="M4 6h16M4 12h16M4 18h10"/>']];
   function draw() {
     $("#top").hidden = !S.ready;
     $("#tabs").innerHTML = NAV.map(([k, t, ic]) => `<button type="button" data-tab="${k}" ${k === tab ? 'aria-current="page"' : ""}><svg viewBox="0 0 24 24" aria-hidden="true">${ic}</svg>${t}</button>`).join("");
@@ -399,6 +531,8 @@
       const shape = p.days !== S.profile.days || p.longDay !== S.profile.longDay;
       S.profile = p; if (!S.start) S.start = today(); if (shape) S.moves = {}; save(); rebuild();
       if (S.ready) { draw(); toast("Saved. Your plan is updated."); } else { step = 2; draw(); scrollTo(0, 0); } };
+    const cf = $("#capyform"); if (cf) cf.onsubmit = (e) => { e.preventDefault(); S.capy = $("#cname").value.trim() || "Capy"; save(); draw(); toast(`Say hi to ${S.capy}.`); };
+    const ask = $("#ask"); if (ask) ask.onchange = () => { S.ask = ask.checked; save(); };
     const k = $("#keyform"); if (k) k.onsubmit = async (e) => {
       e.preventDefault(); const v = $("#ikey", k).value.trim(), er = $("#kerr", k), old = S.icuKey;
       if (!/^[\x21-\x7e]{8,}$/.test(v)) { er.textContent = "Paste the whole key from intervals.icu."; er.hidden = false; return; }
@@ -411,7 +545,19 @@
   function go(t) { tab = t; draw(); scrollTo(0, 0); }
   const ACT = {
     next() { step++; draw(); scrollTo(0, 0); }, back() { step--; draw(); scrollTo(0, 0); },
-    finish() { S.ready = true; save(); go("overview"); },
+    finish() { S.ready = true; save(); go("home"); },
+    pet(b) {
+      const l = JSON.parse(b.dataset.lines); talk = (talk + 1) % l.length; $("#line").textContent = l[talk];
+      b.classList.remove("petted"); void b.offsetWidth; b.classList.add("petted");
+    },
+    good() { S.asked = today(); save(); draw(); }, unwell() { openCare(); },
+    // From full rest she comes back through one easy day; from an easy day, straight to the plan.
+    better() {
+      const t = today(), rest = S.care[t] === "rest";
+      S.care = Object.fromEntries(Object.entries(S.care).filter(([d]) => d < t)); if (rest) S.care[t] = "ease";
+      S.asked = t; save(); rebuild(); draw(); toast(rest ? "Good. Today is easy, then the full plan is back." : "The full plan is back.");
+    },
+    liftdone(b) { const was = mood(); talk = 0; S.log[b.dataset.id] = { done: true }; save(); sheet.close(); draw(); toast(mood() > was ? `Lifting done. ${S.capy} is happier.` : "Lifting done"); },
     connect() { go("settings"); $("#keyform")?.scrollIntoView(); },
     sync(b) { run(pull, b, (n) => `Up to date. ${plural(n, "run")} found.`); },
     push(b) { run(push, b, (n) => (n ? `${plural(n, "workout")} sent to intervals.icu.` : "Nothing left to send in the next 7 days.")); },

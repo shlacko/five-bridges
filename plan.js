@@ -117,6 +117,7 @@
     medium: { label: "Medium reps", feel: "Steady and strong. You are never fighting to hold on." },
     long:   { label: "Long reps",   feel: "Comfortably hard. Almost relaxed for the first half." },
     longrun:{ label: "Long run",    feel: "Slow enough to chat. Finish tired, not wrecked." },
+    lift:   { label: "Lifting",     feel: "Stop every set with two or three good reps left." },
     race:   { label: "Race day",    feel: "Hold back until mile 20, then use what is left." },
     rest:   { label: "Rest",        feel: "" },
   };
@@ -144,6 +145,58 @@
     return !h ? `${m} min` : m ? `${h} h ${m} min` : `${h} h`;
   }
 
+  // ---- lifting: twice a week, after the rep runs, so easy days stay easy ----
+  const LIFTS = [
+    { name: "Legs and core", moves: [["Squat or leg press", 6], ["Romanian deadlift", 8], ["Calf raise", 12], ["Side plank, each side", "30 sec"]] },
+    { name: "Single leg and upper body", moves: [["Split squat, each leg", 8], ["Hip thrust", 8], ["Row", 8], ["Push-up or press", 8]] },
+  ];
+  function lift(i, date, light) {
+    const sets = light ? 2 : 3;
+    return { type: "lift", id: "lift-" + date, date, n: i, light, title: LIFTS[i].name, min: light ? 25 : 40,
+      moves: LIFTS[i].moves.map(([a, b]) => [a, `${sets} × ${b}`]) };
+  }
+  function lifts(w, mon, profile, start) {
+    const want = profile.lifts ?? 2;
+    if (!want || w.race) return [];
+    const shift = profile.longDay === "sat" ? -1 : 0;
+    // Less lifting as the race gets close: lighter from week 16, once in week 17.
+    const many = w.kind === "block" && w.n === 17 ? 1 : want, light = !!w.down || (w.kind === "block" && w.n >= 16);
+    return [1, 3].slice(0, many).map((d, i) => lift(i, add(mon, d + shift), light)).filter((x) => x.date >= start);
+  }
+
+  // ---- a day toned down because she does not feel well ----
+  function ease(s) {
+    const keep = { id: s.id, date: s.date, eased: true, was: s.title };
+    if (s.type === "longrun") return { ...longRun(Math.max(30, five(s.min * 0.6))), ...keep };
+    return { ...easy(Math.min(30, Math.max(20, five(s.min * 0.7)))), ...keep };
+  }
+
+  // ---- why this one, on this day ----
+  function why(s, w, before, after) {
+    if (s.type === "race") return "Everything before this was practice for today.";
+    if (s.eased) return `In place of ${s.was}, because you are not feeling your best. You will not lose fitness.`;
+    const taper = w.kind === "block" && w.n >= 16;
+    if (s.type === "easy") {
+      if (after && after.type === "race") return "Just enough to loosen your legs for tomorrow.";
+      if (after && after.type === "longrun") return "Short, so your legs are fresh for the long run tomorrow.";
+      if (before && isReps(before.type)) return "Your legs recover from yesterday's reps while you still build endurance.";
+      return "Easy miles build the endurance a marathon needs.";
+    }
+    if (s.type === "longrun") {
+      if (s.racePart) return "Race pace on tired legs, which is what the last miles in New York feel like.";
+      if (taper) return "Shorter now, so you reach the start line fresh.";
+      if (w.down) return "Shorter this week so your body can catch up.";
+      if (s.min >= 150) return "Gets your legs, stomach and head used to hours on your feet.";
+      return "Builds your endurance, a little longer most weeks.";
+    }
+    if (taper) return "Keeps your legs sharp while you run less.";
+    if (s.type === "short") return w.kind === "block" ? "Faster than race pace, in short pieces, so race pace feels calmer." : "Faster running in small pieces, so you get fitter without wearing out.";
+    if (s.type === "medium") return "Teaches you to hold a strong pace for longer.";
+    return "The closest reps to marathon effort. They teach you to stay steady.";
+  }
+  const liftWhy = (x) => (x.eased ? "Lighter, because you are not feeling your best." : x.light ? "Lighter this week, to keep your strength without tired legs."
+    : x.n ? "Running is one leg at a time, so this trains one leg at a time." : "Strong legs hold their form when you get tired.");
+
   /** The seven days of a week, before she moves anything. */
   function week(mon, profile, start) {
     const w = weekSpec(mon, profile, start);
@@ -161,23 +214,34 @@
     }
     const sessions = [];
     d.forEach((s, i) => { if (s && add(mon, i) >= start) sessions.push({ ...s, id: add(mon, i), date: add(mon, i) }); });
-    return { ...w, monday: mon, sessions };
+    return { ...w, monday: mon, sessions, lifts: lifts(w, mon, profile, start), off: [] };
   }
 
-  /** Every week from her start to race day, with her moves applied. */
-  function build(profile, start, moves) {
+  /** Every week from her start to race day, with her moves applied, then any
+      days she asked to tone down: care is { date: "ease" | "rest" }. */
+  function build(profile, start, moves, care) {
+    care = care || {};
     const out = [];
     for (let m = monday(start); m <= RACE; m = add(m, 7)) {
       const w = week(m, profile, start);
       if (!w) continue;
-      for (const s of w.sessions) {
+      for (const s of [...w.sessions, ...w.lifts]) {
         const to = (moves || {})[s.id];
         if (to && monday(to) === m) s.date = to;
       }
-      w.sessions.sort((a, b) => (a.date < b.date ? -1 : 1));
+      const mild = (s) => s.type === "race" || !care[s.date];
+      w.off = w.sessions.filter((s) => !mild(s) && care[s.date] === "rest");
+      w.sessions = w.sessions.filter((s) => !w.off.includes(s)).map((s) => (mild(s) ? s : ease(s)));
+      w.lifts = w.lifts.filter((x) => care[x.date] !== "rest").map((x) => (care[x.date] ? { ...lift(x.n, x.date, true), id: x.id, eased: true } : x));
+      for (const list of [w.sessions, w.lifts]) list.sort((a, b) => (a.date < b.date ? -1 : 1));
       w.minutes = w.sessions.reduce((t, s) => t + s.min, 0);
       w.work = w.sessions.reduce((t, s) => t + s.work, 0);
       out.push(w);
+    }
+    const on = new Map(out.flatMap((w) => w.sessions).map((s) => [s.date, s]));
+    for (const w of out) {
+      for (const s of w.sessions) s.why = why(s, w, on.get(add(s.date, -1)), on.get(add(s.date, 1)));
+      for (const x of w.lifts) x.why = liftWhy(x);
     }
     return out;
   }
