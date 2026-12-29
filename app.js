@@ -55,55 +55,39 @@
 
   // ---------- pictures ----------
   const HEIGHT = { easy: 34, race: 66, long: 80, medium: 90, short: 100 };
-  const colour = (p, s) => (p === "easy" ? (s.type === "longrun" ? "var(--run)" : "var(--easy)") : "var(--reps)");
+  const colour = (p, s) => `var(--${p === "race" ? "race" : p !== "easy" ? "reps" : s.type === "longrun" ? "run" : s.type === "easy" ? "easy" : "rest"})`;
   function bars(s, mini) {
-    if (s.type === "race") return `<div class="bars${mini ? " mini" : ""}" aria-hidden="true"><i style="flex:1;height:66%;background:var(--reps)"></i></div>`;
+    if (s.type === "race") return `<div class="bars${mini ? " mini" : ""}" aria-hidden="true"><i style="flex:1;height:66%;background:var(--race)"></i></div>`;
     return `<div class="bars${mini ? " mini" : ""}" aria-hidden="true">${P.bars(s).map((b) => `<i style="flex:${b.min};height:${HEIGHT[b.pace]}%;background:${colour(b.pace, s)}"></i>`).join("")}</div>`;
   }
   const steps = (s) => `<ul class="steps">${P.lines(s, pace).map(([a, b]) => `<li><b>${esc(a)}</b><span>${esc(b)}</span></li>`).join("")}</ul>`;
 
-  /** The bridge: one hanging cable for each week of the block, filled in as weeks pass. */
-  function bridge(n) {
-    const W = 1080, H = 210, deck = 160, L = 200, R = 880, top = 22;
-    const main = (x) => { const u = (x - 540) / 340; return deck - 26 - (1 - u * u) * 0 - (deck - 26 - top) * u * u; };
-    const side = (x) => (x < L ? deck - (deck - top) * Math.pow(Math.max(0, x) / L, 1.5) : deck - (deck - top) * Math.pow(Math.max(0, W - x) / (W - R), 1.5));
-    const y = (x) => (x < L || x > R ? side(x) : main(x));
-    let d = "";
-    for (let x = 0; x <= W; x += 10) d += `${x ? "L" : "M"}${x} ${y(x).toFixed(1)}`;
-    let hang = "";
-    for (let i = 1; i <= 18; i++) {
-      const x = 24 + (i - 0.5) * (W - 48) / 18, on = i <= n;
-      hang += `<line x1="${x}" x2="${x}" y1="${y(x).toFixed(1)}" y2="${deck}" stroke="currentColor" stroke-width="${on ? 7 : 2.5}" opacity="${on ? 1 : 0.55}"/>`;
-    }
-    const tower = (x) => `<path d="M${x - 20} 210V14h40v196h-13V122a7 7 0 0 0-14 0v88zM${x - 7} 34v58h14V34z" fill="currentColor" fill-rule="evenodd"/>`;
-    const dot = n > 0 ? 24 + (Math.min(n, 18) - 0.5) * (W - 48) / 18 : 22;
-    return `<svg viewBox="0 0 ${W} ${H}" role="img" aria-label="A bridge with 18 cables, one for each week of the marathon block. ${n > 0 ? `Week ${Math.min(n, 18)} of 18.` : "The block has not started yet."}">
-      <path d="${d}" fill="none" stroke="currentColor" stroke-width="5"/>${hang}${tower(L)}${tower(R)}
-      <rect y="${deck}" width="${W}" height="11" fill="currentColor"/>
-      <circle cx="${dot}" cy="${deck}" r="15" fill="var(--mark)" stroke="var(--field)" stroke-width="5"/></svg>`;
+  /** The block as a dial that fills over its 18 weeks. */
+  function dial(n, big, small) {
+    let ticks = "";
+    for (let i = 0; i < 54; i++) ticks += `<path d="M100 32V${i % 3 ? 37 : 41}" transform="rotate(${i * 360 / 54} 100 100)" stroke="var(--tick)" stroke-width="1.6"/>`;
+    const at = Math.max(0, n) / 18, C = 2 * Math.PI * 86, r = at * 2 * Math.PI, x = 100 + 86 * Math.sin(r), y = 100 - 86 * Math.cos(r);
+    return `<div class="dial"><svg viewBox="0 0 200 200" role="img" aria-label="${n > 0 ? `Week ${n} of the 18-week block` : "The 18-week block has not started"}"><circle cx="100" cy="100" r="86" fill="none" stroke="var(--rest)" stroke-width="14" opacity=".45"/>${ticks}<circle cx="100" cy="100" r="86" fill="none" stroke="#fff" stroke-width="14" stroke-linecap="round" stroke-dasharray="${(at * C).toFixed(1)} ${C.toFixed(1)}" transform="rotate(-90 100 100)"${n > 0 ? "" : " opacity=\"0\""}/><circle cx="${x.toFixed(1)}" cy="${y.toFixed(1)}" r="11" fill="#1b1b1c" stroke="#fff" stroke-width="5"/></svg><div><b class="num">${big}</b><span class="dim">${small}</span></div></div>`;
   }
+  /** A session's own colour: one neon for each kind of run. */
+  const own = (s) => (s.type === "race" ? "var(--race)" : `var(--${P.isReps(s.type) ? "reps" : s.type === "longrun" ? "run" : "easy"})`);
+  const CALL = { easy: "EASY", short: "REPS", medium: "REPS", long: "REPS", longrun: "LONG RUN", race: "RACE DAY" };
+  const head = (over, title, chip) => `<header class="ph"><div><p class="dim">${over}</p><h1>${title}</h1></div>${chip ? `<span class="chip">${chip}</span>` : ""}</header>`;
+  const chipFor = (w) => (!w ? "" : w.kind === "base" ? "Base week" : w.race ? "Race week" : `Week ${w.n} of 18: ${w.phase}`);
 
   // ---------- overview ----------
   function overview() {
     const t = today(), left = P.between(t, P.RACE), w = weekOf(t);
-    if (left < 0) return `<section class="hero field"><div class="in"><h1>You crossed all five bridges</h1><p>Rest for two weeks before you run hard again.</p></div>${bridge(18)}<div class="cap"></div></section>
-      <div class="wrap"><p>Every run is saved in your log.</p></div>`;
-    const inBlock = w && w.kind === "block", n = inBlock ? w.n : 0;
-    const head = left === 0 ? "Race day" : left < 15 ? `${plural(left, "day")} to go` : `${Math.ceil(left / 7)} weeks to go`;
-    const toBlock = P.between(t, P.BLOCK_START);
-    const cap = inBlock ? `Week ${n} of 18: ${w.phase}. ${w.say}` : `Your 18-week marathon block starts ${fmt(P.BLOCK_START, { month: "long", day: "numeric" })}, ${plural(Math.ceil(toBlock / 7), "week")} from now. Until then, base weeks. ${w ? w.say : ""}`;
-    const s = w && w.sessions.find((x) => x.date === t);
+    if (left < 0) return `<div class="wrap">${head("New York City Marathon", "Overview")}<section class="card call"><p class="dim">The call</p><strong class="word">REST</strong><p>You did it. Take two weeks before you run hard again. Every run is saved in your log.</p></section></div>`;
+    const n = w && w.kind === "block" ? w.n : 0;
+    const s = w && w.sessions.find((x) => x.date === t), st = s && status(s);
     const next = allSessions().find((x) => x.date > t);
-    let card;
-    if (s) {
-      const st = status(s);
-      card = `<p class="dim">Today, ${fmt(t, { weekday: "long" })}</p><h2>${esc(s.title)}</h2>${bars(s)}
-        <p>${s.type === "race" ? "26.2 miles" : `${P.durText(s.min)}, about ${about(s)} miles`}. ${esc(P.TYPES[s.type].feel)}</p>
-        <div class="row"><button class="go" type="button" data-open="${s.id}">${st.done ? "See your run" : "See the workout"}</button>${st.done ? "<b>Done</b>" : ""}</div>`;
-    } else {
-      card = `<p class="dim">Today, ${fmt(t, { weekday: "long" })}</p><h2>Rest day</h2><p>No running. This is part of the plan: it is when your legs get stronger.</p>
-        ${next ? `<div class="row"><button type="button" data-open="${next.id}">Next: ${wd(next.date)}, ${esc(next.title)}</button></div>` : ""}`;
-    }
+    const call = s ? `<strong class="word">${st.done ? "DONE" : CALL[s.type]}</strong>
+        <p class="what">${esc(s.title)}</p>
+        <p class="dim">${s.type === "race" ? "26.2 miles" : `${P.durText(s.min)}, about ${about(s)} miles`}. ${esc(P.TYPES[s.type].feel)}</p>${bars(s)}${steps(s)}
+        <div class="row"><button class="go" type="button" data-open="${s.id}">${st.done ? "See your run" : "Open workout"}</button></div>`
+      : `<strong class="word">REST</strong><p>No running today. This is when your legs get stronger.</p>
+        ${next ? `<p class="dim">Next, ${fmt(next.date, { weekday: "long" })}</p><p class="what"><i style="background:${own(next)}"></i>${esc(next.title)}</p>${bars(next)}<div class="row"><button type="button" data-open="${next.id}">Open workout</button></div>` : ""}`;
     const mine = inWeek(runs(), P.monday(t));
     const planned = w ? w.sessions : [];
     const doneN = planned.filter((x) => status(x).done).length;
@@ -112,40 +96,45 @@
     // Two of the last two rep days felt too hard: offer slower reps, never apply it alone.
     const lastReps = allSessions().filter((x) => P.isReps(x.type) && x.date <= t && status(x).done && status(x).feel).slice(-2);
     const tooHard = lastReps.length === 2 && lastReps.every((x) => status(x).feel === "hard") && S.profile.adjAt !== lastReps[1].id;
-    return `<section class="hero field"><div class="in"><h1>${head}</h1><p>New York City Marathon, Sunday, November 7, 2027</p></div>${bridge(n)}<p class="cap">${esc(cap)}</p></section>
-      <div class="wrap">
+    const toGo = left === 0 ? dial(n, "Today", "race day") : left < 15 ? dial(n, left, left === 1 ? "day to go" : "days to go") : dial(n, Math.ceil(left / 7), "weeks to go");
+    const top = Math.max(60, ...planned.map((x) => x.min));
+    const strip = [...Array(7)].map((_, i) => {
+      const d = P.add(P.monday(t), i), x = planned.find((q) => q.date === d), nm = `<span>${wd(d)[0]}</span>`, now = d === t ? " now" : "";
+      if (!x) return `<div class="${now}"><i class="none"></i>${nm}</div>`;
+      const ok = status(x).done, race = x.type === "race";
+      return `<button type="button" class="${now}${ok ? " ok" : ""}" data-open="${x.id}" aria-label="${fmt(d, { weekday: "long" })}: ${esc(x.title)}${ok ? ", done" : ""}"><i style="height:${race ? 100 : Math.max(12, Math.round(x.min / top * 100))}%;background:${own(x)}"></i>${nm}</button>`;
+    }).join("");
+    return `<div class="wrap">${head(fmt(t, { weekday: "long", month: "long", day: "numeric" }), "Overview", chipFor(w))}
         ${tooHard ? `<div class="msg stack"><p><b>Your last two rep days felt too hard.</b> Reps should feel controlled, so let's slow them by 10 seconds a mile.</p><div class="row"><button class="go" type="button" data-act="slow" data-id="${lastReps[1].id}">Slow my reps</button><button type="button" data-act="noslow" data-id="${lastReps[1].id}">Keep them</button></div></div>` : ""}
-        <div class="two"><section class="today">${card}</section>
-          <section class="stack"><h2>This week</h2><div class="week">${weekRows(w, true)}</div></section></div>
+        <div class="ov"><section class="card call${s ? " neon" : ""}"${s ? ` style="--c:${own(s)}"` : ""}><p class="dim">Today's call</p>${call}</section>
+          <div class="sidecol"><section class="card count">${toGo}<div class="stack"><h2>New York City Marathon</h2><p class="dim">Sunday, November 7, 2027</p><p>${n ? esc(w.say) : `Your 18-week block starts ${fmt(P.BLOCK_START, { month: "long", day: "numeric" })}. Base weeks until then.`}</p></div></section>
+          <section class="card"><div class="row apart"><h2>This week</h2><button class="quiet" type="button" data-tab="calendar">Calendar</button></div><div class="strip">${strip}</div><p class="small dim">${doneN} of ${planned.length} done</p></section></div></div>
         <section class="stats" aria-label="Your numbers">
-          <div><span class="num">${mi1(sum(mine, "mi"))} <small>of ${plannedMi} mi</small></span><span class="dim">run this week</span></div>
-          <div><span class="num">${doneN} <small>of ${planned.length}</small></span><span class="dim">workouts done</span></div>
-          <div><span class="num">${longest ? mi1(longest) : "0"} <small>mi</small></span><span class="dim">longest run so far</span></div>
-          <div><span class="num">${P.hmm(pace.finish[0])}–${P.hmm(pace.finish[1])}</span><span class="dim">marathon estimate from your race time</span></div>
+          <div><span class="dim">This week</span><span class="num">${mi1(sum(mine, "mi"))} <small>of ${plannedMi} mi</small></span></div>
+          <div><span class="dim">Longest run</span><span class="num">${longest ? mi1(longest) : "0"} <small>mi</small></span></div>
+          <div><span class="dim">Easy pace</span><span class="num">${P.paceText(pace.easy)}</span></div>
+          <div><span class="dim">Marathon estimate</span><span class="num">${P.hmm(pace.finish[0])}–${P.hmm(pace.finish[1])}</span></div>
         </section>
-        ${S.icuKey ? syncRow() : `<div class="msg row apart"><p>Connect intervals.icu and your runs log themselves.</p><button type="button" data-act="connect">Connect</button></div>`}
+        ${S.icuKey ? `<section class="card">${syncRow()}</section>` : `<div class="msg row apart"><p>Connect intervals.icu and your runs log themselves.</p><button type="button" data-act="connect">Connect</button></div>`}
       </div>`;
   }
   const syncRow = () => `<div class="stack"><div class="row"><button type="button" data-act="sync">Get my latest runs</button><button type="button" data-act="push">Send next 7 days to my watch</button></div>
     <p class="small dim">${S.lastSync ? `Last updated ${new Date(S.lastSync).toLocaleString("en-US", { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" })}.` : "Not updated yet."} Workouts go to your watch through intervals.icu.</p>${blocked()}</div>`;
   const blocked = () => S.hidden ? `<p class="msg small">${plural(S.hidden, "run")} came from Strava, and Strava does not let intervals.icu share the details. Connect your watch straight to intervals.icu to fix this.</p>` : "";
 
-  function weekRows(w, slim) {
-    if (!w) return `<p class="dim">Nothing planned.</p>`;
+  /** The week as seven columns; on a phone the same seven days stack. */
+  function weekGrid(w) {
     let out = "";
     for (let i = 0; i < 7; i++) {
       const d = P.add(w.monday, i), list = w.sessions.filter((s) => s.date === d);
-      if (d < S.start) continue;
-      const now = d === today() ? " is-today" : "";
-      const dd = `<span class="d">${wd(d)}<span>${slim ? P.day(d).getDate() : md(d)}</span></span>`;
-      if (!list.length) { out += `<div class="day rest${now}">${dd}<span class="t">Rest</span></div>`; continue; }
-      for (const s of list) {
+      const cards = d < S.start ? "" : list.map((s) => {
         const st = status(s);
-        const word = st.done ? (st.mi ? `${mi1(st.mi)} mi` : "Done") : st.skipped ? "Skipped" : st.missed ? "Missed" : s.type === "race" ? "26.2 mi" : `${s.min} min`;
-        out += `<button type="button" class="day${now}" data-open="${s.id}">${dd}<span class="t"><b>${esc(s.title)}</b><span class="small dim">${esc(P.TYPES[s.type].label)}</span></span>${bars(s, true)}<span class="s${st.done ? " ok" : ""}">${st.done && st.mi ? "Done<br>" : ""}${word}</span></button>`;
-      }
+        const word = st.done ? (st.mi ? `Done, ${mi1(st.mi)} mi` : "Done") : st.skipped ? "Skipped" : st.missed ? "Missed" : s.type === "race" ? "26.2 mi" : P.durText(s.min);
+        return `<button type="button" class="ses${st.done ? " ok" : ""}${st.skipped || st.missed ? " off" : ""}" style="--c:${own(s)}" data-open="${s.id}"><span class="dim small">${esc(P.TYPES[s.type].label)}</span><b>${esc(P.isReps(s.type) ? s.title.replace(" reps", "") : s.type === "race" ? "NYC Marathon" : P.durText(s.min))}</b>${bars(s, true)}<span class="small">${s.type === "easy" || s.type === "longrun" ? (st.done || st.skipped || st.missed ? word : s.racePart ? `${s.racePart} min at race pace` : `about ${about(s)} mi`) : word}</span></button>`;
+      }).join("") || `<p class="dim restday">Rest</p>`;
+      out += `<div class="col${d === today() ? " now" : ""}"><p class="dn"><b>${wd(d)}</b> <span class="dim">${P.day(d).getDate()}</span></p>${cards}</div>`;
     }
-    return out;
+    return `<div class="cols">${out}</div>`;
   }
 
   // ---------- calendar ----------
@@ -155,14 +144,11 @@
     const block = weeks.filter((x) => x.kind === "block");
     const top = Math.max(...block.map((x) => x.minutes));
     const cur = P.monday(today());
-    const name = w.kind === "base" ? "Base week" : w.race ? "Race week" : `Week ${w.n} of 18: ${w.phase}`;
-    return `<div class="wrap">
-      <section class="stack"><div class="row apart"><h1>${md(w.monday)} – ${md(P.add(w.monday, 6))}</h1>
+    return `<div class="wrap">${head("Calendar", `${md(w.monday)} – ${md(P.add(w.monday, 6))}`, chipFor(w))}
+      <div class="row apart"><p>${esc(w.race ? "Everything short. Sleep, eat and stay off your feet." : w.say)} <span class="dim">${w.race ? "Race on Sunday." : `${P.durText(w.minutes)}, about ${Math.round(w.sessions.reduce((q, s) => q + P.miles(s, pace), 0))} miles.`}</span></p>
         <div class="row"><button type="button" data-week="${i - 1}" ${i ? "" : "disabled"}>Earlier</button><button type="button" data-week="now">This week</button><button type="button" data-week="${i + 1}" ${i < weeks.length - 1 ? "" : "disabled"}>Later</button></div></div>
-        <p><b>${name}.</b> ${esc(w.race ? "Everything short. Sleep, eat and stay off your feet." : w.say)}</p>
-        <p class="dim">${w.race ? "Race on Sunday" : `${P.durText(w.minutes)} of running, about ${Math.round(w.sessions.reduce((a, s) => a + P.miles(s, pace), 0))} miles`}</p></section>
-      <section class="week">${weekRows(w)}</section>
-      <section class="stack"><h2>All 18 weeks</h2><p class="dim">Taller means more running. Every fourth week drops so you can recover. Tap a week to see it.</p>
+      ${weekGrid(w)}
+      <section class="card"><h2>All 18 weeks</h2><p class="dim">Taller means more running. Every fourth week drops so you can recover. Tap a week to see it.</p>
         <div class="block">${block.map((x) => { const wi = weeks.indexOf(x), miles = Math.round(x.sessions.reduce((a, s) => a + P.miles(s, pace), 0));
           return `<button type="button" data-week="${wi}" class="${x.down ? "down " : ""}${x.monday === cur ? "now " : ""}${x.race ? "race " : ""}${x === w ? "on" : ""}" aria-label="Week ${x.n}, ${md(x.monday)}, ${x.race ? "race week" : `about ${miles} miles`}"><i style="height:${x.race ? 100 : Math.round(x.minutes / top * 82)}%"></i><span>${x.n}</span></button>`; }).join("")}</div></section>
     </div>`;
@@ -182,16 +168,15 @@
     const kind = (k) => {
       const [pk, why] = WHY[k];
       const s = allSessions().find((x) => x.date >= t && (k === "race" ? x.racePart : x.type === k)) || allSessions().find((x) => (k === "race" ? x.racePart : x.type === k));
-      return `<section class="kind"><h2>${k === "race" ? "Race pace" : P.TYPES[k].label}</h2>${s ? bars(s) : ""}
+      return `<section class="card kind" style="--c:${k === "race" ? "var(--race)" : own({ type: k })}"><h2>${k === "race" ? "Race pace" : P.TYPES[k].label}</h2>${s ? bars(s) : ""}
         <p class="num pace">${P.paceText(pace[pk])} <small>per mile</small></p>
         <p>${esc(why)}</p><p class="feel"><b>How it should feel:</b> ${esc(k === "race" ? "Easy at first, honest work by the end." : P.TYPES[k].feel)}</p>
         ${s ? `<div><button type="button" data-open="${s.id}">${s.date >= t ? "Next" : "Example"}: ${md(s.date)}, ${esc(s.title)}</button></div>` : ""}</section>`;
     };
-    return `<section class="field"><div class="wrap" style="padding-block:28px;gap:12px"><h1>Run the hard days a little easier</h1>
-        <p>That is the idea behind Norwegian singles. You run once a day. Up to two days a week you do reps at a pace you control. Everything else is easy, so you can do it again next week, and the week after.</p>
-        <p><b>The one rule:</b> finish every rep day feeling like you could do two more. If you are racing the reps, slow down.</p></div></section>
-      <div class="wrap"><div class="kinds">${["easy", "longrun", "short", "medium", "long", "race"].map(kind).join("")}</div>
-      <section class="stack"><h2>When life gets in the way</h2><ul class="steps">
+    return `<div class="wrap">${head("Sessions", "Six kinds of run", "Norwegian singles")}
+      <section class="card tint"><h2>Finish every rep day able to do two more</h2><p>That is the whole idea: one run a day, up to two days a week of reps at a pace you control, and everything else easy. If you are racing the reps, slow down.</p></section>
+      <div class="kinds">${["easy", "longrun", "short", "medium", "long", "race"].map(kind).join("")}</div>
+      <section class="card"><h2>When life gets in the way</h2><ul class="steps">
         <li><b>Missed one</b><span>Skip it and carry on. Never squeeze two workouts into one day to catch up.</span></li>
         <li><b>Bad day</b><span>Open the workout and move it, or do the time as an easy run.</span></li>
         <li><b>Hot or hilly</b><span>Ignore the pace. Go by how it should feel.</span></li>
@@ -213,13 +198,15 @@
       const inner = `<span class="d">${wd(r.date)}<span>${md(r.date)}</span></span><span class="t"><b>${esc(main ? s.title : r.name || "Run")}</b><span class="small dim">${esc([r.min ? P.durText(Math.round(r.min)) : "", r.mi && r.min ? `${P.mmss(r.min * 60 / r.mi)} per mile` : "", r.hr ? `${Math.round(r.hr)} bpm` : "", l.feel ? FEEL[l.feel] : ""].filter(Boolean).join(", "))}</span>${l.note ? `<span class="small" style="display:block">${esc(l.note)}</span>` : ""}</span>${main ? bars(s, true) : "<span></span>"}<span class="s ok">${r.mi ? mi1(r.mi) + " mi" : ""}</span>`;
       return main ? `<button type="button" class="day" data-open="${s.id}">${inner}</button>` : `<div class="day">${inner}</div>`;
     }).join("");
-    return `<div class="wrap"><div class="stack"><h1>Your running</h1>${S.icuKey ? syncRow() : `<p>Open any workout and mark it done, or connect intervals.icu and it fills in by itself.</p><div><button type="button" data-act="connect">Connect intervals.icu</button></div>`}</div>
-      <section class="stats" aria-label="Last four weeks"><div><span class="num">${last4.length}</span><span class="dim">runs in four weeks</span></div>
-        <div><span class="num">${mi1(sum(last4, "mi"))} <small>mi</small></span><span class="dim">in four weeks</span></div>
-        <div><span class="num">${P.durText(Math.round(sum(last4, "min")))}</span><span class="dim">on your feet</span></div>
-        <div><span class="num">${mi1(list.reduce((m, r) => Math.max(m, r.mi || 0), 0))} <small>mi</small></span><span class="dim">longest run so far</span></div></section>
-      <section class="stack"><h2>Miles run against the plan</h2><div class="hist">${rows.map(({ w, mi, plan }) => `<div><span class="small">${md(w.monday)}</span><span class="bar"><i style="width:${Math.min(100, plan ? mi / plan * 100 : 0)}%"></i></span><span>${mi1(mi)} of ${Math.round(plan)}</span></div>`).join("")}</div></section>
-      <section class="stack"><h2>Every run</h2>${items ? `<div class="week">${items}</div>` : `<p class="dim">Your first run will show up here.</p>`}</section></div>`;
+    return `<div class="wrap">${head("What you ran", "Training log", `${last4.length} runs in 4 weeks`)}<section class="card">${S.icuKey ? syncRow() : `<p>Open any workout and mark it done, or connect intervals.icu and it fills in by itself.</p><div><button type="button" data-act="connect">Connect intervals.icu</button></div>`}</section>
+      <section class="stats" aria-label="Last four weeks"><div><span class="dim">Runs, 4 weeks</span><span class="num">${last4.length}</span></div>
+        <div><span class="dim">Miles, 4 weeks</span><span class="num">${mi1(sum(last4, "mi"))}</span></div>
+        <div><span class="dim">Time, 4 weeks</span><span class="num">${P.durText(Math.round(sum(last4, "min")))}</span></div>
+        <div><span class="dim">Longest run</span><span class="num">${mi1(list.reduce((m, r) => Math.max(m, r.mi || 0), 0))} <small>mi</small></span></div></section>
+      <section class="card"><h2>Weeks against the plan</h2><div class="hist">${rows.map(({ w, mi, plan }) => {
+        const by = [...Array(7)].map((_, k) => sum(list.filter((r) => r.date === P.add(w.monday, k)), "min")), hi = Math.max(1, ...by);
+        return `<div><span>${md(w.monday)}</span><span class="bar"><i style="width:${Math.min(100, plan ? mi / plan * 100 : 0)}%"></i></span><span>${mi1(mi)} of ${Math.round(plan)} mi</span><span class="days" aria-hidden="true">${by.map((m, k) => { const x = w.sessions.find((q) => q.date === P.add(w.monday, k)); return `<i style="height:${m ? Math.max(14, m / hi * 100) : 6}%${m && x ? `;background:${own(x)}` : ""}"></i>`; }).join("")}</span></div>`; }).join("")}</div></section>
+      <section class="card"><h2>Every run</h2>${items ? `<div class="week">${items}</div>` : `<p class="dim">Your first run will show up here.</p>`}</section></div>`;
   }
 
   // ---------- one workout ----------
@@ -355,33 +342,33 @@
   function welcome() {
     const dots = `<p class="dim dots">Step ${step + 1} of 4</p>`;
     const bodies = [
-      () => `<div class="form"><h2>Welcome</h2><p>This is your plan for the New York City Marathon on November 7, 2027. Each day it tells you one thing to run and how it should feel.</p>
+      () => `<div class="form card"><h2>Welcome</h2><p>This is your plan for the New York City Marathon on November 7, 2027. Each day it tells you one thing to run and how it should feel.</p>
         ${installed() ? `<p class="msg">You opened this from your home screen, so you are ready to go.</p>` : `<ol class="do"><li><div><b>Put it on your home screen first</b>On iPhone: open this page in Safari, tap Share, then Add to Home Screen. On Android: open the menu in Chrome, then Add to Home screen.</div></li><li><div><b>Open it from there</b>On iPhone, the home screen app keeps its own data. Setting up in the browser means doing it twice.</div></li></ol>`}
         <div class="row"><button class="go" type="button" data-act="next">${installed() ? "Start" : "Continue"}</button><button type="button" data-act="restore">I have a backup</button></div></div>`,
-      () => `<form class="form" id="runner" novalidate><h2>About your running</h2>${runnerForm(S.profile)}<div class="row"><button class="go">Continue</button><button type="button" data-act="back">Back</button></div></form>`,
-      () => `<form class="form" id="keyform" novalidate><h2>Connect intervals.icu</h2><p>It passes your runs from your watch to this app, and your workouts from this app to your watch.</p>${icuSteps()}<div class="row"><button class="go">Connect</button><button type="button" data-act="next">Do this later</button><button type="button" data-act="back">Back</button></div></form>`,
-      () => { const w = weeks.find((x) => x.sessions.length >= 3) || weeks[0]; return `<div class="form"><h2>You are set</h2><p>These paces come from your race time. They will feel slower than you expect, and that is on purpose.</p>
+      () => `<form class="form card" id="runner" novalidate><h2>About your running</h2>${runnerForm(S.profile)}<div class="row"><button class="go">Continue</button><button type="button" data-act="back">Back</button></div></form>`,
+      () => `<form class="form card" id="keyform" novalidate><h2>Connect intervals.icu</h2><p>It passes your runs from your watch to this app, and your workouts from this app to your watch.</p>${icuSteps()}<div class="row"><button class="go">Connect</button><button type="button" data-act="next">Do this later</button><button type="button" data-act="back">Back</button></div></form>`,
+      () => { const w = weeks.find((x) => x.sessions.length >= 3) || weeks[0]; return `<div class="form card"><h2>You are set</h2><p>These paces come from your race time. They will feel slower than you expect, and that is on purpose.</p>
         <ul class="steps"><li><b>Easy</b><span>${P.paceText(pace.easy)} per mile, or slower</span></li><li><b>Reps</b><span>${P.mmss(pace.short[0])}–${P.mmss(pace.long[1])} per mile. Shorter reps are a little faster.</span></li><li><b>Race pace</b><span>${P.paceText(pace.race)} per mile</span></li></ul>
         <h3>Your week looks like this</h3><ul class="steps">${w.sessions.map((s) => `<li><b>${fmt(s.date, { weekday: "long" })}</b><span>${esc(s.title)}</span></li>`).join("")}</ul>
         <p class="feel">New to this much running, hurt, pregnant or managing a health condition? Check with your doctor before you start.</p>
         <div class="row"><button class="go" type="button" data-act="finish">Show me today</button><button type="button" data-act="back">Back</button></div></div>`; },
     ];
-    return `<div class="welcome"><section class="hero field"><div class="in"><h1>Five Bridges</h1><p>Eighteen weeks to the New York City Marathon</p></div>${bridge(0)}</section><div class="wrap" style="gap:14px;align-content:start">${dots}${bodies[step]()}</div></div>`;
+    return `<div class="welcome"><div class="wrap"><div class="hello"><img src="logo.png" alt="" width="76" height="68"><div><p class="mark">KONTRA</p><p class="dim">New York City Marathon 2027</p></div></div>${dots}${bodies[step]()}</div></div>`;
   }
 
   // ---------- settings ----------
   function settings() {
-    return `<div class="wrap"><h1>Settings</h1><div class="two">
-      <form class="form" id="runner" novalidate><h2>Your running</h2><p class="dim">Update your race time whenever you race. The paces change with it.</p>${runnerForm(S.profile)}
+    return `<div class="wrap">${head("Your plan and connections", "Settings")}<div class="two">
+      <form class="form card" id="runner" novalidate><h2>Your running</h2><p class="dim">Update your race time whenever you race. The paces change with it.</p>${runnerForm(S.profile)}
         ${S.profile.repAdj ? `<div class="msg row apart"><span>Reps are slowed by ${S.profile.repAdj} seconds a mile.</span><button type="button" data-act="resetadj">Undo</button></div>` : ""}
         <div><button class="go">Save</button></div></form>
-      <div class="stack" style="gap:36px"><form class="form" id="keyform" novalidate><h2>intervals.icu</h2>${S.icuKey ? `<p>Connected.</p>` : ""}${icuSteps()}<div class="row"><button class="go">${S.icuKey ? "Update key" : "Connect"}</button>${S.icuKey ? `<button type="button" data-act="disconnect">Disconnect</button>` : ""}</div></form>
-      <section class="form"><h2>Backup</h2><p>Everything lives on this phone. Save a copy now and then, and before you change phones. Your API key is left out.</p><div class="row"><button type="button" data-act="backup">Save a backup</button><button type="button" data-act="restore">Restore a backup</button></div></section></div></div></div>`;
+      <div class="sidecol"><form class="form card" id="keyform" novalidate><h2>intervals.icu</h2>${S.icuKey ? `<p>Connected.</p>` : ""}${icuSteps()}<div class="row"><button class="go">${S.icuKey ? "Update key" : "Connect"}</button>${S.icuKey ? `<button type="button" data-act="disconnect">Disconnect</button>` : ""}</div></form>
+      <section class="form card"><h2>Backup</h2><p>Everything lives on this phone. Save a copy now and then, and before you change phones. Your API key is left out.</p><div class="row"><button type="button" data-act="backup">Save a backup</button><button type="button" data-act="restore">Restore a backup</button></div></section></div></div></div>`;
   }
 
   // ---------- backup ----------
   async function backup() {
-    const name = `five-bridges-${today()}.json`, file = new File([JSON.stringify({ ...S, icuKey: "" })], name, { type: "application/json" });
+    const name = `kontra-${today()}.json`, file = new File([JSON.stringify({ ...S, icuKey: "" })], name, { type: "application/json" });
     if (navigator.canShare && navigator.canShare({ files: [file] })) { try { await navigator.share({ files: [file] }); return; } catch (e) { if (e.name === "AbortError") return; } }
     const a = document.createElement("a"); a.href = URL.createObjectURL(file); a.download = name; a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 5000);
   }
@@ -393,17 +380,20 @@
         if (d.v !== 1 || !/^\d{4}-\d\d-\d\d$/.test(d.start) || !P.DIST[p.raceDist] || !(p.raceSec > 0) || !["low", "mid", "high"].includes(p.level)) throw 0;
         if (S.ready && !confirm("Replace everything in the app with this backup?")) return;
         S = { ...blank(), ...d, icuKey: S.icuKey, ready: true }; save(); rebuild(); go("overview"); toast("Backup restored");
-      } catch { toast("That file is not a Five Bridges backup."); }
+      } catch { toast("That file is not a Kontra backup."); }
     };
     i.click();
   }
 
   // ---------- drawing and clicks ----------
   const VIEWS = { overview, calendar, sessions, log, settings };
-  const NAV = [["overview", "Overview"], ["calendar", "Calendar"], ["sessions", "Sessions"], ["log", "Log"]];
+  const NAV = [["overview", "Overview", '<rect x="3" y="3" width="7.5" height="7.5" rx="2"/><rect x="13.5" y="3" width="7.5" height="7.5" rx="2"/><rect x="3" y="13.5" width="7.5" height="7.5" rx="2"/><rect x="13.5" y="13.5" width="7.5" height="7.5" rx="2"/>'],
+    ["calendar", "Calendar", '<rect x="3" y="5" width="18" height="16" rx="3"/><path d="M3 10h18M8 3v4M16 3v4"/>'], ["sessions", "Sessions", '<path d="M2 12h4l2.5-6 4 13 3-9 2 2h4.5"/>'], ["log", "Log", '<path d="M4 6h16M4 12h16M4 18h10"/>']];
   function draw() {
     $("#top").hidden = !S.ready;
-    $("#tabs").innerHTML = NAV.map(([k, t]) => `<button type="button" data-tab="${k}" ${k === tab ? 'aria-current="page"' : ""}>${t}</button>`).join("");
+    $("#tabs").innerHTML = NAV.map(([k, t, ic]) => `<button type="button" data-tab="${k}" ${k === tab ? 'aria-current="page"' : ""}><svg viewBox="0 0 24 24" aria-hidden="true">${ic}</svg>${t}</button>`).join("");
+    $("#gear").toggleAttribute("aria-current", tab === "settings");
+    document.body.classList.toggle("in", S.ready);
     $("#main").innerHTML = S.ready ? VIEWS[tab]() : welcome();
     const r = $("#runner"); if (r) r.onsubmit = (e) => { e.preventDefault(); const p = readRunner(r); if (!p) return;
       const shape = p.days !== S.profile.days || p.longDay !== S.profile.longDay;

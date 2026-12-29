@@ -117,7 +117,7 @@
     medium: { label: "Medium reps", feel: "Steady and strong. You are never fighting to hold on." },
     long:   { label: "Long reps",   feel: "Comfortably hard. Almost relaxed for the first half." },
     longrun:{ label: "Long run",    feel: "Slow enough to chat. Finish tired, not wrecked." },
-    race:   { label: "Race day",    feel: "Hold back until the Bronx, then use what is left." },
+    race:   { label: "Race day",    feel: "Hold back until mile 20, then use what is left." },
     rest:   { label: "Rest",        feel: "" },
   };
   const isReps = (t) => t === "short" || t === "medium" || t === "long";
@@ -206,8 +206,8 @@
   /** The instructions, one short line per step. */
   function lines(s, P) {
     const p = (k) => `${paceText(P[k])} per mile`;
-    if (s.type === "race") return [["Miles 1–2", "Uphill on the Verrazzano. Go slower than you want to."],
-      ["Miles 3–20", p("race")], ["Last 10K", "The Bronx, Fifth Avenue, Central Park. Use what is left."]];
+    if (s.type === "race") return [["Miles 1–2", "It starts uphill. Go slower than you want to."],
+      ["Miles 3–20", p("race")], ["Last 10K", "The hard part. Use what you saved."]];
     return s.steps.map((x) => {
       if (x.k === "warm") return [`${x.min} min`, "Easy jog to warm up"];
       if (x.k === "cool") return [`${x.min} min`, "Easy jog to finish"];

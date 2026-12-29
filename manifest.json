@@ -1,2 +1,2 @@
-{"name":"Five Bridges","short_name":"Five Bridges","start_url":"./","scope":"./","display":"standalone","background_color":"#3d3748","theme_color":"#3d3748",
+{"name":"Kontra","short_name":"Kontra","start_url":"./","scope":"./","display":"standalone","background_color":"#1d1c1e","theme_color":"#1d1c1e",
 "icons":[{"src":"icon-192.png","sizes":"192x192","type":"image/png"},{"src":"icon-512.png","sizes":"512x512","type":"image/png","purpose":"any maskable"}]}
