@@ -3,7 +3,7 @@
    Spacing steps: 4 8 12 16 24 32. Corners: 20 panels, 12 inside, round controls. */
 :root{color-scheme:dark;--ink:#fff;--dim:#bdbbbd;--on:#111;
   --card:rgb(46 44 46/.66);--soft:rgb(255 255 255/.08);--line:rgb(255 255 255/.11);--tick:rgb(255 255 255/.4);
-  --easy:#4df3ff;--reps:#c8ff4d;--run:#ff9447;--race:#fff;--rest:#77757a;--display:"Space Grotesk",system-ui,sans-serif;--out:cubic-bezier(.2,.8,.2,1)}
+  --easy:#4df3ff;--reps:#c8ff4d;--run:#ff9447;--race:#fff;--rest:#77757a;--display:"Space Grotesk",system-ui,sans-serif;--out:cubic-bezier(.23,1,.32,1)}
 *{box-sizing:border-box;min-width:0}
 html{height:100%;background:#151415;-webkit-tap-highlight-color:transparent;scrollbar-color:#6b696d transparent;-webkit-text-size-adjust:100%}
 body{min-height:100%;margin:0;color:var(--ink);font:16px/1.5 "Inter Tight",system-ui,sans-serif;font-variant-numeric:tabular-nums;overflow-x:clip;-webkit-font-smoothing:antialiased;accent-color:#fff;caret-color:#fff}
@@ -31,8 +31,9 @@ body.in{display:grid;grid-template-columns:224px minmax(0,1fr)}
 .side{position:sticky;top:16px;height:calc(100dvh - 32px);margin:16px 0 16px 16px;background:var(--card);border:1px solid var(--line);border-radius:20px;display:flex;flex-direction:column;gap:28px;padding:24px 12px 12px}
 .brand{display:flex;align-items:center;gap:12px;padding-inline:12px;font:700 17px var(--display);letter-spacing:.24em}
 .side nav{display:grid;gap:4px;flex:1;align-content:start}
-.side button{display:flex;align-items:center;gap:12px;width:100%;border-radius:12px;background:none;color:var(--dim);padding:8px 12px;text-align:left}
-.side button[aria-current]{background:rgb(255 255 255/.13);color:var(--ink);font-weight:600}
+.side button{position:relative;isolation:isolate;display:flex;align-items:center;gap:12px;width:100%;border-radius:12px;background:none;color:var(--dim);padding:8px 12px;text-align:left}
+.side button[aria-current]{color:var(--ink);font-weight:600}
+.ind{position:absolute;inset:0;z-index:-1;border-radius:12px;background:rgb(255 255 255/.13)}#gear[aria-current]{background:rgb(255 255 255/.13)}
 .side svg{width:20px;height:20px;flex:none;fill:none;stroke:currentColor;stroke-width:1.7;stroke-linecap:round;stroke-linejoin:round}
 .wrap{padding:32px clamp(16px,3vw,40px) 48px;display:grid;gap:16px;max-width:1240px;align-content:start}
 .ph{display:grid;gap:6px;margin-bottom:8px}
@@ -116,7 +117,9 @@ ol.do div>b:first-child{display:block}
 
 dialog{border:1px solid var(--line);padding:0;color:var(--ink);background:#2a292b;width:min(560px,100%);max-width:none;max-height:92dvh;border-radius:20px;overflow:auto;overscroll-behavior:contain}dialog::backdrop{background:rgb(0 0 0/.66)}
 .sheet{padding:20px 24px calc(24px + env(safe-area-inset-bottom));display:grid;gap:20px}.big{font-size:28px;letter-spacing:-.02em}
-#toast{position:fixed;left:50%;bottom:calc(92px + env(safe-area-inset-bottom));transform:translateX(-50%);background:#fff;color:var(--on);padding:12px 18px;border-radius:12px;width:max-content;max-width:calc(100vw - 32px);z-index:5;font-weight:500}#toast:empty{display:none}
+#toast{position:fixed;left:50%;bottom:calc(92px + env(safe-area-inset-bottom));transform:translateX(-50%);background:#fff;color:var(--on);padding:12px 18px;border-radius:12px;width:max-content;max-width:calc(100vw - 32px);z-index:5;font-weight:500;opacity:0;pointer-events:none}#toast.on{opacity:1}
+.move #toast{translate:0 16px;transition:opacity .2s var(--out),translate .3s var(--out)}.move #toast.on{translate:0 0}
+.grab{display:none}
 
 @media(hover:hover) and (pointer:fine){button:hover{background:rgb(255 255 255/.2)}button.go:hover{background:#e4e4e4}.neon button.go:hover{background:#333}button.quiet:hover,.block button:hover,.strip button:hover{background:none;color:var(--ink)}.side button:not([aria-current]):hover,.day:hover{background:var(--soft);color:var(--ink)}.ses:hover{background:rgb(70 68 71/.8)}.now .ses:hover{background:var(--c)}.cols .lift:hover{background:var(--soft)}}
 @media(max-width:1100px){.ov,.two,.top{grid-template-columns:minmax(0,1fr)}.kinds{grid-template-columns:1fr 1fr}}
@@ -126,7 +129,7 @@ dialog{border:1px solid var(--line);padding:0;color:var(--ink);background:#2a292
   .side{position:static;height:auto;margin:0;background:none;border:0;border-radius:0;flex-direction:row;justify-content:space-between;align-items:center;padding:calc(12px + env(safe-area-inset-top)) 16px 0;gap:8px}
   .brand{padding:0}#gear{width:auto}
   .side nav{position:fixed;z-index:3;inset:auto 0 0;grid-template-columns:repeat(5,1fr);gap:2px;background:#232224;border-top:1px solid var(--line);padding:6px 6px calc(6px + env(safe-area-inset-bottom))}
-  .side nav button{flex-direction:column;gap:3px;font-size:12px;padding:6px 0;text-align:center}.side nav button[aria-current]{background:none}
+  .side nav button{flex-direction:column;gap:3px;font-size:12px;padding:6px 0;text-align:center}.side nav button{--w:52px}.ind{inset:3px calc(50% - 26px) auto;height:27px;border-radius:99px}
   .wrap{padding:20px 16px calc(104px + env(safe-area-inset-bottom));gap:12px}.welcome .wrap{padding-bottom:40px}
   .card{padding:20px}.sidecol,.ov,.two,.top{gap:12px}
   .far{grid-template-columns:128px minmax(0,1fr);gap:20px}.dial .num{font-size:32px}.dial div{font-size:12px}
@@ -138,10 +141,10 @@ dialog{border:1px solid var(--line);padding:0;color:var(--ink);background:#2a292
   .block{gap:3px}.block i{border-radius:4px}.block button:nth-child(even) span{visibility:hidden}
   .hist>div{grid-template-columns:52px minmax(0,1fr) 96px;gap:12px}.hist .days{display:none}
   .day{grid-template-columns:52px minmax(0,1fr) 62px}.day .bars,.day>span:empty{display:none}
+  .grab{display:block;height:28px;margin:-20px -20px -20px;touch-action:none;cursor:grab}.grab::after{content:"";display:block;width:40px;height:4px;border-radius:9px;background:rgb(255 255 255/.35);margin:10px auto 0}
   dialog{margin:auto auto 0;border-radius:20px 20px 0 0;width:100%}.sheet{padding-inline:20px}
 }
 @media(max-width:620px){.kinds{grid-template-columns:minmax(0,1fr)}}
-@media(prefers-reduced-motion:no-preference){dialog[open]{animation:up .28s var(--out)}@keyframes up{from{transform:translateY(24px);opacity:0}}}
 @media(prefers-reduced-motion:reduce){button{transition:none}button:active{transform:none}}
 
 /* the capybara: he sits on today's card */
@@ -162,21 +165,34 @@ dialog{border:1px solid var(--line);padding:0;color:var(--ink);background:#2a292
 .love{position:absolute;left:44%;top:0;width:26px;pointer-events:none;opacity:0}
 @media(max-width:1100px){.hometop{grid-template-columns:minmax(0,1fr);gap:4px}.hometop .ph{margin:0}.top .day1{order:-1}}
 @media(max-width:860px){.hometop{margin-bottom:-16px}.perch{padding-right:4px;gap:14px}.pet{width:136px}.say{margin-bottom:44px;font-size:15px;padding:12px 14px}}
-@media(prefers-reduced-motion:no-preference){
-  .capy .blink{animation:blink 4.6s infinite;transform-origin:101px 60px}
-  .capy .whole{animation:breathe 3.2s ease-in-out infinite;transform-origin:117px 200px}
-  .capy:is(.easy,.reps,.longrun,.race){--s:.62s}.capy.reps{--s:.36s}.capy.longrun{--s:.8s}
-  .capy:is(.easy,.reps,.longrun,.race) .whole{animation:jog calc(var(--s)/2) ease-in-out infinite alternate}
-  .capy:is(.easy,.reps,.longrun,.race) :is(.a1,.l2){animation:swing var(--s) ease-in-out infinite alternate}
-  .capy:is(.easy,.reps,.longrun,.race) :is(.a2,.l1){animation:swing var(--s) ease-in-out infinite alternate-reverse}
-  .capy .wind path{stroke-dasharray:30 60;animation:wind .9s linear infinite}.capy .wind path:nth-child(2){animation-delay:-.3s}.capy .wind path:nth-child(3){animation-delay:-.6s}.capy.reps .wind path{animation-duration:.5s}
-  .capy .drop{animation:drop 1.6s ease-in infinite}
-  .capy.lift .whole{animation:squat 2.4s ease-in-out infinite}.capy.lift .bar{animation:press 2.4s ease-in-out infinite}.capy.lift :is(.a1,.a2){animation:curl 2.4s ease-in-out infinite}
-  .capy.cheer .whole{animation:hop .8s cubic-bezier(.3,0,.4,1) infinite alternate}.capy .spark path{animation:twinkle 1.4s ease-in-out infinite;transform-box:fill-box;transform-origin:center}.capy .spark path:nth-child(2){animation-delay:-.5s}.capy .spark path:nth-child(3){animation-delay:-.9s}
-  .capy .yuzu{animation:wobble 3.2s ease-in-out infinite;transform-origin:106px 24px}.capy .steam path{animation:rise 3s ease-in-out infinite}.capy .steam path+path{animation-delay:-1.5s}
-  .capy .zed path{animation:rise 3s ease-in-out infinite}.capy .zed path+path{animation-delay:-1.2s}
-  .petted .capy{animation:pet .5s var(--out)}.petted .love{animation:love 1s ease-out}
-}
+/* always on, even when the phone asks for less motion: a blink and a breath */
+.capy .blink{animation:blink 4.6s infinite;transform-origin:101px 60px}
+.capy .whole{animation:breathe 3.2s ease-in-out infinite;transform-origin:117px 200px}
+.move .capy:is(.easy,.reps,.longrun,.race){--s:.62s}
+.move .capy.reps{--s:.36s}
+.move .capy.longrun{--s:.8s}
+.move .capy:is(.easy,.reps,.longrun,.race) .whole{animation:jog calc(var(--s)/2) ease-in-out infinite alternate}
+.move .capy:is(.easy,.reps,.longrun,.race) :is(.a1,.l2){animation:swing var(--s) ease-in-out infinite alternate}
+.move .capy:is(.easy,.reps,.longrun,.race) :is(.a2,.l1){animation:swing var(--s) ease-in-out infinite alternate-reverse}
+.move .capy .wind path{stroke-dasharray:30 60;animation:wind .9s linear infinite}
+.move .capy .wind path:nth-child(2){animation-delay:-.3s}
+.move .capy .wind path:nth-child(3){animation-delay:-.6s}
+.move .capy.reps .wind path{animation-duration:.5s}
+.move .capy .drop{animation:drop 1.6s ease-in infinite}
+.move .capy.lift .whole{animation:squat 2.4s ease-in-out infinite}
+.move .capy.lift .bar{animation:press 2.4s ease-in-out infinite}
+.move .capy.lift :is(.a1,.a2){animation:curl 2.4s ease-in-out infinite}
+.move .capy.cheer .whole{animation:hop .8s cubic-bezier(.3,0,.4,1) infinite alternate}
+.move .capy .spark path{animation:twinkle 1.4s ease-in-out infinite;transform-box:fill-box;transform-origin:center}
+.move .capy .spark path:nth-child(2){animation-delay:-.5s}
+.move .capy .spark path:nth-child(3){animation-delay:-.9s}
+.move .capy .yuzu{animation:wobble 3.2s ease-in-out infinite;transform-origin:106px 24px}
+.move .capy .steam path{animation:rise 3s ease-in-out infinite}
+.move .capy .steam path+path{animation-delay:-1.5s}
+.move .capy .zed path{animation:rise 3s ease-in-out infinite}
+.move .capy .zed path+path{animation-delay:-1.2s}
+.move .petted .capy{animation:pet .5s var(--out)}
+.move .petted .love{animation:love 1s ease-out}
 @keyframes blink{0%,94%,100%{transform:scaleY(1)}97%{transform:scaleY(.1)}}
 @keyframes breathe{50%{transform:scale(1.012,.985)}}
 @keyframes jog{from{transform:translateY(0) rotate(-3deg)}to{transform:translateY(-9px) rotate(-5deg)}}
@@ -192,3 +208,8 @@ dialog{border:1px solid var(--line);padding:0;color:var(--ink);background:#2a292
 @keyframes rise{0%{transform:translateY(8px);opacity:0}40%{opacity:1}100%{transform:translateY(-10px);opacity:0}}
 @keyframes pet{40%{transform:translateY(-14px) scale(1.04)}}
 @keyframes love{0%{opacity:0;transform:translateY(10px) scale(.5)}30%{opacity:1}100%{opacity:0;transform:translateY(-44px)}}
+
+/* motion that script starts: the finished-workout moment */
+.party{position:fixed;inset:0;z-index:4;pointer-events:none;overflow:hidden}.party>i{position:absolute;left:50%;bottom:190px;width:9px;height:14px;border-radius:2px}
+.party>div{position:absolute;left:calc(50% - 80px);bottom:calc(128px + env(safe-area-inset-bottom));width:160px}
+.dial .knob{transform-origin:100px 100px}.bars i,.strip i,.road i,.block i{transform-origin:bottom}.hist .bar i{transform-origin:left}.say{transform-origin:100% 80%}

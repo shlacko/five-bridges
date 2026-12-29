@@ -14,7 +14,7 @@
   const KEY = "five-bridges-v1";
   const blank = () => ({ v: 1, profile: { raceDist: "half", raceSec: 7500, level: "mid", days: 5, longDay: "sun", lifts: 2, repAdj: 0 },
     start: null, ready: false, log: {}, moves: {}, acts: [], hidden: 0, icuKey: "", lastSync: null,
-    care: {}, ask: true, asked: "", liftDays: [], capy: "Capy" });
+    care: {}, ask: true, asked: "", liftDays: [], capy: "Capy", motion: "auto" });
   // Older saves and backups lack the newer fields: fill them in, never drop what is there.
   const fill = (d) => ({ ...blank(), ...d, profile: { ...blank().profile, ...d.profile } });
   let S = blank(), canSave = true;
@@ -72,7 +72,7 @@
     let ticks = "";
     for (let i = 0; i < 54; i++) ticks += `<path d="M100 32V${i % 3 ? 37 : 41}" transform="rotate(${i * 360 / 54} 100 100)" stroke="var(--tick)" stroke-width="1.6"/>`;
     const at = Math.max(0, n) / 18, C = 2 * Math.PI * 86, r = at * 2 * Math.PI, x = 100 + 86 * Math.sin(r), y = 100 - 86 * Math.cos(r);
-    return `<div class="dial"><svg viewBox="0 0 200 200" role="img" aria-label="${n > 0 ? `Week ${n} of the 18-week block` : "The 18-week block has not started"}"><circle cx="100" cy="100" r="86" fill="none" stroke="var(--rest)" stroke-width="14" opacity=".45"/>${ticks}<circle cx="100" cy="100" r="86" fill="none" stroke="#fff" stroke-width="14" stroke-linecap="round" stroke-dasharray="${(at * C).toFixed(1)} ${C.toFixed(1)}" transform="rotate(-90 100 100)"${n > 0 ? "" : " opacity=\"0\""}/><circle cx="${x.toFixed(1)}" cy="${y.toFixed(1)}" r="11" fill="#1b1b1c" stroke="#fff" stroke-width="5"/></svg><div><b class="num">${big}</b><span class="dim">${small}</span></div></div>`;
+    return `<div class="dial"><svg viewBox="0 0 200 200" role="img" aria-label="${n > 0 ? `Week ${n} of the 18-week block` : "The 18-week block has not started"}"><circle cx="100" cy="100" r="86" fill="none" stroke="var(--rest)" stroke-width="14" opacity=".45"/>${ticks}<circle class="arc" cx="100" cy="100" r="86" fill="none" stroke="#fff" stroke-width="14" stroke-linecap="round" stroke-dasharray="${(at * C).toFixed(1)} ${C.toFixed(1)}" transform="rotate(-90 100 100)"${n > 0 ? "" : " opacity=\"0\""}/><circle class="knob" data-turn="${(at * 360).toFixed(0)}" cx="${x.toFixed(1)}" cy="${y.toFixed(1)}" r="11" fill="#1b1b1c" stroke="#fff" stroke-width="5"/></svg><div><b class="num">${big}</b><span class="dim">${small}</span></div></div>`;
   }
   /** A session's own colour: one neon for each kind of run. */
   const own = (s) => (s.type === "race" ? "var(--race)" : `var(--${P.isReps(s.type) ? "reps" : s.type === "longrun" ? "run" : "easy"})`);
@@ -82,6 +82,54 @@
   const where = (w) => (!w ? "" : w.kind === "base" ? "Base week" : w.race ? "Race week" : `Week ${w.n} of 18, ${w.phase.toLowerCase()}`);
   const stat = (label, value, unit) => `<div><dt>${label}</dt><dd class="num">${value}${unit ? ` <small>${unit}</small>` : ""}</dd></div>`;
   const size = (s) => (s.type === "race" ? "26.2 miles" : `${P.durText(s.min)}, about ${plural(about(s), "mile")}`);
+
+  // ---------- motion ----------
+  // Rules: quick and small for things she does often, bigger only for rare moments
+  // (first look at a page, finishing a workout). Only transform and opacity move, except the dial.
+  const less = matchMedia("(prefers-reduced-motion: reduce)"), OUT = "cubic-bezier(.23,1,.32,1)", DRAWER = "cubic-bezier(.32,.72,0,1)";
+  const moving = () => S.motion === "on" || (S.motion !== "off" && !less.matches);
+  const seen = new Set();
+  function play(els, from, opt, gap) {
+    [...els].forEach((el, i) => el.animate([from, { opacity: 1, transform: "none" }], { duration: 260, easing: OUT, fill: "backwards", ...opt, delay: (opt.delay || 0) + i * gap }));
+  }
+  function enter() {
+    if (!moving() || !document.body.animate) return;
+    const root = $("#main"), first = !seen.has(tab); seen.add(tab);
+    play($$(".wrap > *", root).slice(0, 8), { opacity: 0, transform: `translateY(${first ? 14 : 6}px)` }, { duration: first ? 300 : 180 }, first ? 45 : 0);
+    if (!first) return;
+    const grow = { opacity: 1, transform: "scaleY(.12)" };
+    for (const set of $$(".bars:not(.mini), .strip, .road, .block", root)) { const b = $$("i", set); play(b, grow, { duration: 480, delay: 160 }, Math.min(22, 320 / b.length)); }
+    play($$(".hist .bar i", root), { opacity: 1, transform: "scaleX(0.05)" }, { duration: 480, delay: 160 }, 30);
+    if (tab !== "home") return;
+    play($$(".pet", root), { opacity: 0, transform: "translateY(36px) scale(.94)" }, { duration: 520, delay: 120, easing: "cubic-bezier(.34,1.4,.64,1)" }, 0);
+    play($$(".say", root), { opacity: 0, transform: "scale(.95)" }, { duration: 240, delay: 420 }, 0);
+    const arc = $(".arc", root), knob = $(".knob", root), slow = { duration: 1000, delay: 200, easing: OUT, fill: "backwards" };
+    if (arc && +knob.dataset.turn) {
+      const len = arc.getAttribute("stroke-dasharray").split(" ");
+      arc.animate([{ strokeDasharray: `0.1 ${len[1]}` }, { strokeDasharray: len.join(" ") }], slow);
+      knob.animate([{ transform: `rotate(-${knob.dataset.turn}deg)` }, { transform: "rotate(0deg)" }], slow);
+    }
+    for (const dd of $$(".nums dd", root)) count(dd.firstChild);
+  }
+  /** Runs a plain number up to its value; anything else (a time, a range) stays put. */
+  function count(node) {
+    const end = node.data, m = /^(\d+(?:\.(\d))?)\s*$/.exec(end); if (!m || +m[1] < 2) return;
+    const t0 = performance.now(), dp = m[2] ? 1 : 0;
+    const tick = (now) => { const k = Math.min(1, Math.max(0, (now - t0 - 150) / 800)); node.data = k === 1 ? end : (m[1] * (1 - (1 - k) ** 4)).toFixed(dp) + " "; if (k < 1 && node.isConnected) requestAnimationFrame(tick); };
+    requestAnimationFrame(tick);
+  }
+  /** Finishing a workout: he jumps up from the bottom with confetti in the three run colours. */
+  function party() {
+    if (!moving() || !document.body.animate) return;
+    const box = document.createElement("div"); box.className = "party"; box.setAttribute("aria-hidden", "true");
+    box.innerHTML = Array.from({ length: 30 }, (_, i) => `<i style="background:var(--${["easy", "reps", "run"][i % 3]})"></i>`).join("") + `<div>${window.Capy("cheer", 5)}</div>`;
+    document.body.append(box);
+    $$("i", box).forEach((el, i) => { const x = (Math.random() - 0.5) * Math.min(innerWidth, 620), y = 180 + Math.random() * 260, turn = Math.random() * 900 - 450;
+      el.animate([{ transform: "translate(0,0)", opacity: 1 }, { transform: `translate(${x * 0.75}px,${-y}px) rotate(${turn * 0.6}deg)`, opacity: 1, offset: 0.4, easing: "cubic-bezier(.4,0,.7,1)" }, { transform: `translate(${x}px,220px) rotate(${turn}deg)`, opacity: 1 }], { duration: 1700 + Math.random() * 500, delay: 140 + (i % 5) * 25, easing: "cubic-bezier(.1,.7,.3,1)", fill: "both" }); });
+    const down = "translateY(calc(100% + 160px))";
+    box.lastChild.animate([{ transform: down }, { transform: "none", offset: 0.18, easing: "linear" }, { transform: "none", offset: 0.86, easing: "cubic-bezier(.4,0,.7,1)" }, { transform: down }], { duration: 2500, easing: "cubic-bezier(.34,1.3,.64,1)", fill: "both" });
+    setTimeout(() => box.remove(), 2700);
+  }
 
   // ---------- the capybara ----------
   const WEEKLY = ["Week one! Start slower than you think you should.", "Little by little is how this works.", "Three weeks in and look at you go.", "Easier week. Enjoy it, that is an order.",
@@ -123,7 +171,7 @@
       : s ? `<h2>Today</h2><strong class="word">${st.done ? "Done" : CALL[s.type]}</strong><p class="what">${esc(s.title)}</p><p>${esc(s.why)}</p>`
       : `<h2>Today</h2><strong class="word">Rest</strong><p>${S.care[t] ? "Rest until you feel better." : "Rest is when your body gets stronger."}</p>${next ? `<p class="dim">${fmt(next.date, { weekday: "long" })}: ${esc(next.title)}</p>` : ""}`;
     const longest = list.reduce((m, r) => Math.max(m, r.mi || 0), 0);
-    return `<div class="wrap"><div class="hometop">${head("New York City Marathon", `Sunday, November 7, 2027${left >= 0 && w ? `. ${where(w)}.` : ""}`)}${capybara(s, st, x, w, left)}</div>
+    return `<div class="wrap">${less.matches && S.motion === "auto" ? `<div class="msg row apart still"><p>Your phone is set to reduce motion, so ${esc(S.capy)} is holding still.</p><div class="row"><button class="go" type="button" data-act="motion" data-v="on">Let him move</button><button type="button" data-act="motion" data-v="off">Keep it calm</button></div></div>` : ""}<div class="hometop">${head("New York City Marathon", `Sunday, November 7, 2027${left >= 0 && w ? `. ${where(w)}.` : ""}`)}${capybara(s, st, x, w, left)}</div>
       <div class="top"><section class="card far">${big}<p>${left < 0 ? "All 18 weeks are behind you." : n ? esc(w.say) : `Base weeks for now. Your 18-week block starts ${fmt(P.BLOCK_START, { month: "long", day: "numeric" })}.`}</p></section>
         <section class="card day1${s ? " neon" : ""}"${s ? ` style="--c:${own(s)}"` : ""}>${day}${left < 0 ? "" : `<div class="row foot"><button class="go" type="button" data-tab="today">See today</button>${x ? `<span class="with">${ICON}${lifted(x) ? "Lifting done" : "Lifting too"}</span>` : ""}</div>`}</section></div>
       <section class="card"><h2>Your numbers</h2><dl class="nums">
@@ -210,7 +258,7 @@
       <p class="dim">Pain that changes how you run needs rest and a physio or doctor. Chest pain, trouble breathing or fainting needs a doctor right away.</p>
       <div class="row"><button class="go">Change my plan</button></div></form>`;
     const f = $("#careform", sheet), val = (n) => $(`[name=${n}]:checked`, f).value;
-    const show = () => {
+    const preview = () => {
       const { care, from } = toned(val("how"), val("span")), before = P.build(S.profile, S.start, S.moves), after = P.build(S.profile, S.start, S.moves, care);
       const rows = before.flatMap((w) => [...w.sessions, ...w.lifts]).filter((x) => x.date >= from && care[x.date] && x.type !== "race").sort((q, z) => (q.date < z.date ? -1 : 1)).map((x) => {
         const now = after.flatMap((w) => [...w.sessions, ...w.lifts]).find((q) => q.id === x.id), nm = x.type === "lift" ? "lifting" : x.title;
@@ -218,10 +266,9 @@
       });
       $("#carelist", f).innerHTML = rows.join("") || `<li><b>Nothing</b><span>That day is already a rest day.</span></li>`;
     };
-    f.onchange = show; show();
-    f.onsubmit = (e) => { e.preventDefault(); S.care = toned(val("how"), val("span")).care; S.asked = t; save(); rebuild(); sheet.close(); draw(); toast(`Your plan is toned down.${S.icuKey ? " Send it to your watch again to update it." : ""}`); };
-    if (!sheet.open) sheet.showModal();
-    sheet.scrollTop = 0;
+    f.onchange = preview; preview();
+    f.onsubmit = (e) => { e.preventDefault(); S.care = toned(val("how"), val("span")).care; S.asked = t; save(); rebuild(); shut(); draw(); toast(`Your plan is toned down.${S.icuKey ? " Send it to your watch again to update it." : ""}`); };
+    show();
   }
 
   const syncRow = () => `<div class="stack"><div class="row"><button type="button" data-act="sync">Get my latest runs</button><button type="button" data-act="push">Send next 7 days to my watch</button></div>
@@ -320,7 +367,29 @@
   }
 
   // ---------- one workout ----------
-  const sheet = $("#sheet");
+  const sheet = $("#sheet"), phone = matchMedia("(max-width: 860px)");
+  let leaving = null;
+  const hidden = () => (phone.matches ? { transform: "translateY(100%)", opacity: 1 } : { transform: "scale(.96)", opacity: 0 });
+  function show() {
+    if (leaving) { leaving.cancel(); leaving = null; }
+    if (!sheet.open) { sheet.showModal(); if (moving() && sheet.animate) sheet.animate([hidden(), { transform: "none", opacity: 1 }], { duration: phone.matches ? 380 : 200, easing: phone.matches ? DRAWER : OUT }); }
+    sheet.scrollTop = 0;
+    if (!$(".grab", sheet)) sheet.firstElementChild.insertAdjacentHTML("afterbegin", '<div class="grab"></div>');
+  }
+  function shut(from) {
+    if (!sheet.open || leaving) return;
+    if (!moving() || !sheet.animate) { sheet.close(); return; }
+    const a = leaving = sheet.animate([{ transform: from || "none", opacity: 1 }, hidden()], { duration: phone.matches ? 240 : 140, easing: OUT, fill: "forwards" });
+    const end = () => { if (leaving !== a) return; leaving = null; sheet.close(); a.cancel(); };
+    a.onfinish = end; setTimeout(end, 400);
+  }
+  // Pull the sheet down by its handle to close it, as on any phone app.
+  let grab = null;
+  sheet.addEventListener("pointerdown", (e) => { if (e.target.closest(".grab")) { grab = { y: e.clientY, t: performance.now(), d: 0 }; e.target.setPointerCapture(e.pointerId); } });
+  sheet.addEventListener("pointermove", (e) => { if (grab) { grab.d = Math.max(0, e.clientY - grab.y); sheet.style.transform = `translateY(${grab.d}px)`; } });
+  const drop = () => { if (!grab) return; const { d, t } = grab, fast = d / (performance.now() - t) > 0.4; grab = null; sheet.style.transform = "";
+    if (d > 120 || (d > 24 && fast)) shut(`translateY(${d}px)`); else if (d && moving()) sheet.animate([{ transform: `translateY(${d}px)` }, { transform: "none" }], { duration: 260, easing: DRAWER }); };
+  sheet.addEventListener("pointerup", drop); sheet.addEventListener("pointercancel", drop);
   function openLift(id) {
     const x = allLifts().find((q) => q.id === id); if (!x) return;
     const w = weekOf(x.date), done = lifted(x), mine = (S.log[id] || {}).done;
@@ -332,9 +401,8 @@
       ${x.date <= today() ? `<div class="row">${!done ? `<button class="go" type="button" data-act="liftdone" data-id="${id}">Mark it done</button>` : mine ? `<button type="button" data-act="undo" data-id="${id}">Not done after all</button>` : `<p class="msg">Done. From intervals.icu.</p>`}</div>` : ""}
       ${done ? "" : `<div><label for="move">Move to another day this week</label><select id="move">${free.map((d) => `<option value="${d}" ${d === x.date ? "selected" : ""} ${S.care[d] === "rest" || w.lifts.some((q) => q !== x && q.date === d) ? "disabled" : ""}>${fmt(d, { weekday: "long" })}${hard(d) ? " (day before your long run)" : ""}</option>`).join("")}</select></div>`}</div>`;
     const m = $("#move", sheet);
-    if (m) m.onchange = () => { if (id === "lift-" + m.value) delete S.moves[id]; else S.moves[id] = m.value; save(); rebuild(); sheet.close(); draw(); toast(`Moved to ${fmt(m.value, { weekday: "long" })}.`); };
-    if (!sheet.open) sheet.showModal();
-    sheet.scrollTop = 0;
+    if (m) m.onchange = () => { if (id === "lift-" + m.value) delete S.moves[id]; else S.moves[id] = m.value; save(); rebuild(); shut(); draw(); toast(`Moved to ${fmt(m.value, { weekday: "long" })}.`); };
+    show();
   }
   function openSession(id) {
     if (id.startsWith("lift-")) return openLift(id);
@@ -369,21 +437,20 @@
         if (bad) { const e2 = $("#lerr", f); e2.textContent = bad; e2.hidden = false; return; }
         Object.assign(out, { done: true, min, mi });
       }
-      const was = mood(); talk = 0; S.log[id] = out; save(); sheet.close(); draw(); toast(mood() > was ? `Saved. ${S.capy} is happier.` : "Saved");
+      const was = mood(), had = st.done; talk = 0; S.log[id] = out; save(); shut(); draw(); if (!had) party(); toast(mood() > was ? `Saved. ${S.capy} is happier.` : "Saved");
     };
     const m = $("#move", sheet);
     if (m) m.onchange = () => {
       const other = w.sessions.find((x) => x.date === m.value && x.id !== id), from = s.date, put = (sid, d) => { if (sid === d) delete S.moves[sid]; else S.moves[sid] = d; };
       put(id, m.value); if (other) put(other.id, from);
-      save(); rebuild(); draw(); sheet.close();
+      save(); rebuild(); draw(); shut();
       const hard = (x) => P.isReps(x.type) || x.type === "longrun", hs = weekOf(m.value).sessions.filter(hard).map((x) => x.date).sort();
       const close = hs.some((d, i) => i && P.between(hs[i - 1], d) < 2);
       toast(close ? "Moved. Two harder days are now back to back, so keep the first one gentle." : `Moved to ${fmt(m.value, { weekday: "long" })}${S.icuKey ? ". Send to your watch again to update it." : ""}`);
     };
-    if (!sheet.open) sheet.showModal();
-    sheet.scrollTop = 0;
+    show();
   }
-  sheet.addEventListener("click", (e) => { if (e.target === sheet || e.target.closest("[data-close]")) sheet.close(); });
+  sheet.addEventListener("click", (e) => { if (e.target === sheet || e.target.closest("[data-close]")) shut(); });
 
   // ---------- intervals.icu ----------
   async function icu(path, opt) {
@@ -494,7 +561,8 @@
         ${S.profile.repAdj ? `<div class="msg row apart"><span>Reps are slowed by ${S.profile.repAdj} seconds a mile.</span><button type="button" data-act="resetadj">Undo</button></div>` : ""}
         <div><button class="go">Save</button></div></form>
       <div class="sidecol"><form class="form card" id="keyform" novalidate><h2>intervals.icu</h2>${S.icuKey ? `<p>Connected.</p>` : ""}${icuSteps()}<div class="row"><button class="go">${S.icuKey ? "Update key" : "Connect"}</button>${S.icuKey ? `<button type="button" data-act="disconnect">Disconnect</button>` : ""}</div></form>
-      <form class="form card" id="capyform" novalidate><h2>Your capybara</h2><div><label for="cname">His name</label><input id="cname" maxlength="20" autocomplete="off" value="${esc(S.capy)}"></div><div><button>Save name</button></div></form>
+      <form class="form card" id="capyform" novalidate><h2>Your capybara</h2><div><label for="cname">His name</label><input id="cname" maxlength="20" autocomplete="off" value="${esc(S.capy)}"></div><div><button>Save name</button></div>
+        <fieldset id="motion"><legend>Animations</legend><div class="pick">${[["auto", "Match my phone"], ["on", "On"], ["off", "Off"]].map(([v, t]) => `<label><input type="radio" name="motion" value="${v}" ${S.motion === v ? "checked" : ""}><span>${t}</span></label>`).join("")}</div></fieldset></form>
       <section class="form card"><h2>Backup</h2><p>Everything lives on this phone. Save a copy now and then, and before you change phones. Your API key is left out.</p><div class="row"><button type="button" data-act="backup">Save a backup</button><button type="button" data-act="restore">Restore a backup</button></div></section></div></div></div>`;
   }
 
@@ -523,7 +591,11 @@
     ["today", "Today", '<circle cx="12" cy="12" r="9"/><path d="M12 7v5l3.2 2"/>'], ["calendar", "Calendar", '<rect x="3" y="5" width="18" height="16" rx="3"/><path d="M3 10h18M8 3v4M16 3v4"/>'], ["sessions", "Sessions", '<path d="M2 12h4l2.5-6 4 13 3-9 2 2h4.5"/>'], ["log", "Log", '<path d="M4 6h16M4 12h16M4 18h10"/>']];
   function draw() {
     $("#top").hidden = !S.ready;
-    $("#tabs").innerHTML = NAV.map(([k, t, ic]) => `<button type="button" data-tab="${k}" ${k === tab ? 'aria-current="page"' : ""}><svg viewBox="0 0 24 24" aria-hidden="true">${ic}</svg>${t}</button>`).join("");
+    const was = $(".ind")?.getBoundingClientRect();
+    $("#tabs").innerHTML = NAV.map(([k, t, ic]) => `<button type="button" data-tab="${k}" ${k === tab ? 'aria-current="page"' : ""}>${k === tab ? '<span class="ind"></span>' : ""}<svg viewBox="0 0 24 24" aria-hidden="true">${ic}</svg>${t}</button>`).join("");
+    const ind = $(".ind"), at = ind && ind.getBoundingClientRect();
+    if (was && at && (was.x !== at.x || was.y !== at.y) && was.width && moving() && ind.animate) ind.animate([{ transform: `translate(${was.x - at.x}px,${was.y - at.y}px)` }, { transform: "none" }], { duration: 240, easing: OUT });
+    document.documentElement.classList.toggle("move", moving());
     $("#gear").toggleAttribute("aria-current", tab === "settings");
     document.body.classList.toggle("in", S.ready);
     $("#main").innerHTML = S.ready ? VIEWS[tab]() : welcome();
@@ -532,6 +604,7 @@
       S.profile = p; if (!S.start) S.start = today(); if (shape) S.moves = {}; save(); rebuild();
       if (S.ready) { draw(); toast("Saved. Your plan is updated."); } else { step = 2; draw(); scrollTo(0, 0); } };
     const cf = $("#capyform"); if (cf) cf.onsubmit = (e) => { e.preventDefault(); S.capy = $("#cname").value.trim() || "Capy"; save(); draw(); toast(`Say hi to ${S.capy}.`); };
+    const mo = $("#motion"); if (mo) mo.onchange = (e) => { S.motion = e.target.value; save(); document.documentElement.classList.toggle("move", moving()); };
     const ask = $("#ask"); if (ask) ask.onchange = () => { S.ask = ask.checked; save(); };
     const k = $("#keyform"); if (k) k.onsubmit = async (e) => {
       e.preventDefault(); const v = $("#ikey", k).value.trim(), er = $("#kerr", k), old = S.icuKey;
@@ -542,14 +615,16 @@
       catch (x) { S.icuKey = old; save(); er.textContent = x.message; er.hidden = false; btn.disabled = false; btn.textContent = "Connect"; }
     };
   }
-  function go(t) { tab = t; draw(); scrollTo(0, 0); }
+  function go(t) { tab = t; draw(); scrollTo(0, 0); enter(); }
+  less.addEventListener?.("change", () => { if (!sheet.open && tab !== "settings") draw(); });
   const ACT = {
     next() { step++; draw(); scrollTo(0, 0); }, back() { step--; draw(); scrollTo(0, 0); },
-    finish() { S.ready = true; save(); go("home"); },
+    finish() { S.ready = true; save(); go("home"); party(); },
     pet(b) {
-      const l = JSON.parse(b.dataset.lines); talk = (talk + 1) % l.length; $("#line").textContent = l[talk];
+      const l = JSON.parse(b.dataset.lines); talk = (talk + 1) % l.length; const p = $("#line"); p.textContent = l[talk]; if (moving()) p.animate([{ opacity: 0, transform: "translateY(4px)" }, { opacity: 1, transform: "none" }], { duration: 200, easing: OUT });
       b.classList.remove("petted"); void b.offsetWidth; b.classList.add("petted");
     },
+    motion(b) { S.motion = b.dataset.v; save(); seen.delete("home"); draw(); enter(); },
     good() { S.asked = today(); save(); draw(); }, unwell() { openCare(); },
     // From full rest she comes back through one easy day; from an easy day, straight to the plan.
     better() {
@@ -557,7 +632,7 @@
       S.care = Object.fromEntries(Object.entries(S.care).filter(([d]) => d < t)); if (rest) S.care[t] = "ease";
       S.asked = t; save(); rebuild(); draw(); toast(rest ? "Good. Today is easy, then the full plan is back." : "The full plan is back.");
     },
-    liftdone(b) { const was = mood(); talk = 0; S.log[b.dataset.id] = { done: true }; save(); sheet.close(); draw(); toast(mood() > was ? `Lifting done. ${S.capy} is happier.` : "Lifting done"); },
+    liftdone(b) { const was = mood(); talk = 0; S.log[b.dataset.id] = { done: true }; save(); shut(); draw(); party(); toast(mood() > was ? `Lifting done. ${S.capy} is happier.` : "Lifting done"); },
     connect() { go("settings"); $("#keyform")?.scrollIntoView(); },
     sync(b) { run(pull, b, (n) => `Up to date. ${plural(n, "run")} found.`); },
     push(b) { run(push, b, (n) => (n ? `${plural(n, "workout")} sent to intervals.icu.` : "Nothing left to send in the next 7 days.")); },
@@ -565,18 +640,19 @@
     noslow(b) { S.profile.adjAt = b.dataset.id; save(); draw(); },
     resetadj() { S.profile.repAdj = 0; save(); rebuild(); draw(); },
     disconnect() { S.icuKey = ""; save(); draw(); toast("Disconnected. The runs you already have stay."); },
-    skip(b) { S.log[b.dataset.id] = { ...S.log[b.dataset.id], skipped: true, done: false }; save(); sheet.close(); draw(); toast("Skipped. Carry on with the next one."); },
+    skip(b) { S.log[b.dataset.id] = { ...S.log[b.dataset.id], skipped: true, done: false }; save(); shut(); draw(); toast("Skipped. Carry on with the next one."); },
     unskip(b) { delete S.log[b.dataset.id].skipped; save(); openSession(b.dataset.id); draw(); },
-    undo(b) { delete S.log[b.dataset.id]; save(); sheet.close(); draw(); },
+    undo(b) { delete S.log[b.dataset.id]; save(); shut(); draw(); },
     backup, restore,
   };
   document.addEventListener("click", (e) => {
     const b = e.target.closest("button"); if (!b) return; const d = b.dataset;
     if (d.tab) go(d.tab); else if (b.id === "gear") go("settings"); else if (d.open) openSession(d.open);
-    else if (d.week) { calWeek = d.week === "now" ? null : weeks[+d.week].monday; draw(); if (b.closest(".block")) scrollTo(0, 0); }
+    else if (d.week) { const old = calWeek; calWeek = d.week === "now" ? null : weeks[+d.week].monday; draw(); if (b.closest(".block")) scrollTo(0, 0);
+      if (moving() && old && old !== calWeek) $(".cols").animate([{ opacity: 0, transform: `translateX(${old < calWeek ? 28 : -28}px)` }, { opacity: 1, transform: "none" }], { duration: 240, easing: OUT }); }
     else if (d.act) ACT[d.act](b);
   });
-  let tt; function toast(t) { const el = $("#toast"); el.textContent = t; clearTimeout(tt); tt = setTimeout(() => { el.textContent = ""; }, 5000); }
+  let tt; function toast(t) { const el = $("#toast"); el.textContent = t; el.classList.add("on"); clearTimeout(tt); tt = setTimeout(() => el.classList.remove("on"), 5000); }
 
   // Opened again on a later day: show that day, and fetch new runs quietly.
   let shown = today();
@@ -588,6 +664,6 @@
   }
   document.addEventListener("visibilitychange", wake);
 
-  rebuild(); draw(); wake();
+  rebuild(); draw(); if (S.ready) enter(); wake();
   if ("serviceWorker" in navigator && location.protocol === "https:") navigator.serviceWorker.register("sw.js").catch(() => {});
 })();
