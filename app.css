@@ -213,3 +213,4 @@ dialog{border:1px solid var(--line);padding:0;color:var(--ink);background:#2a292
 .party{position:fixed;inset:0;z-index:4;pointer-events:none;overflow:hidden}.party>i{position:absolute;left:50%;bottom:190px;width:9px;height:14px;border-radius:2px}
 .party>div{position:absolute;left:calc(50% - 80px);bottom:calc(128px + env(safe-area-inset-bottom));width:160px}
 .dial .knob{transform-origin:100px 100px}.bars i,.strip i,.road i,.block i{transform-origin:bottom}.hist .bar i{transform-origin:left}.say{transform-origin:100% 80%}
+.wrap.clash{padding-bottom:0}

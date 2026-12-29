@@ -14,14 +14,53 @@
   const KEY = "five-bridges-v1";
   const blank = () => ({ v: 1, profile: { raceDist: "half", raceSec: 7500, level: "mid", days: 5, longDay: "sun", lifts: 2, repAdj: 0 },
     start: null, ready: false, log: {}, moves: {}, acts: [], hidden: 0, icuKey: "", lastSync: null,
-    care: {}, ask: true, asked: "", liftDays: [], capy: "Capy", motion: "auto" });
+    care: {}, ask: true, asked: "", liftDays: [], capy: "Capy", motion: "auto", doc: {}, joined: false, matched: null });
   // Older saves and backups lack the newer fields: fill them in, never drop what is there.
   const fill = (d) => ({ ...blank(), ...d, profile: { ...blank().profile, ...d.profile } });
   let S = blank(), canSave = true;
   try { const raw = localStorage.getItem(KEY); if (raw) S = fill(JSON.parse(raw)); } catch { canSave = false; }
-  function save() {
+  function save() { stamp(); write(); later(); }
+  function write() {
     try { localStorage.setItem(KEY, JSON.stringify(S)); canSave = true; } catch { canSave = false; toast("This browser will not save your data. Turn off private browsing."); }
   }
+
+  // ---------- one plan on two phones ----------
+  // Everything both phones share is a flat list of small entries, each with the time it was last
+  // changed. Merging two copies keeps the newer version of every entry, so changes to different
+  // things on different phones all survive. The API key and the animation choice stay on each phone.
+  const GROUPS = ["log", "moves", "care"], SINGLES = ["profile", "start", "capy", "ask", "asked"];
+  const mine = (k) => SINGLES.includes(k) || GROUPS.includes(k.split(":")[0]);
+  function flat() {
+    const out = {};
+    for (const k of SINGLES) if (S[k] !== null && S[k] !== undefined) out[k] = S[k];
+    for (const g of GROUPS) for (const [id, v] of Object.entries(S[g])) out[`${g}:${id}`] = v;
+    return out;
+  }
+  const same = (x, y) => JSON.stringify(x) === JSON.stringify(y);
+  function stamp() {
+    const now = flat(), at = (k) => Math.max(Date.now(), (S.doc[k] ? S.doc[k][0] : 0) + 1);
+    for (const k in now) if (!S.doc[k] || !same(S.doc[k][1], now[k])) S.doc[k] = [at(k), JSON.parse(JSON.stringify(now[k]))];
+    for (const k in S.doc) if (mine(k) && !(k in now) && S.doc[k][1] !== null) S.doc[k] = [at(k), null];
+  }
+  function merge(x, y) {
+    const out = { ...x };
+    for (const k in y) if (!out[k] || y[k][0] > out[k][0] || (y[k][0] === out[k][0] && JSON.stringify(y[k][1]) > JSON.stringify(out[k][1]))) out[k] = y[k];
+    return out;
+  }
+  const alike = (x, y) => { const k = Object.keys(x); return k.length === Object.keys(y).length && k.every((i) => y[i] && x[i][0] === y[i][0] && same(x[i][1], y[i][1])); };
+  function apply(doc) {
+    S.doc = doc;
+    const get = (k) => (doc[k] ? doc[k][1] : null), p = get("profile");
+    if (goodProfile(p)) S.profile = { ...blank().profile, ...p };
+    if (/^\d{4}-\d\d-\d\d$/.test(get("start"))) S.start = get("start");
+    if (typeof get("capy") === "string") S.capy = get("capy").slice(0, 20);
+    if (typeof get("ask") === "boolean") S.ask = get("ask");
+    if (typeof get("asked") === "string") S.asked = get("asked");
+    for (const g of GROUPS) S[g] = {};
+    for (const k in doc) { const i = k.indexOf(":"), g = k.slice(0, i); if (i > 0 && GROUPS.includes(g) && doc[k][1]) S[g][k.slice(i + 1)] = doc[k][1]; }
+  }
+  const goodProfile = (p) => !!(p && P.DIST[p.raceDist] && p.raceSec > 0 && ["low", "mid", "high"].includes(p.level) && [4, 5, 6].includes(p.days));
+  const logged = (doc) => Object.entries(doc).filter(([k, v]) => k.startsWith("log:") && v[1] && v[1].done).length;
 
   let tab = "home", calWeek = null, step = 0, weeks = [], pace = null;
   function rebuild() {
@@ -225,15 +264,16 @@
     }).join("");
     const lift = w && w.lifts.find((x) => x.date === t);
     return `<div class="wrap">${head(fmt(t, { weekday: "long", month: "long", day: "numeric" }), where(w))}
-        ${S.care[t] ? `<div class="msg row apart"><p><b>${S.care[t] === "rest" ? "You are resting." : "Today is toned down."}</b> ${careEnd()}</p><button type="button" data-act="better">${S.care[t] === "rest" ? "I feel better" : "Back to the full plan"}</button></div>`
+        ${toning() ? `<div class="msg row apart"><p><b>${S.care[t] === "rest" ? "You are resting." : S.care[t] ? "Today is toned down." : "Your next days are toned down."}</b> ${careEnd()}</p><button type="button" data-act="better">${S.care[t] === "rest" ? "I feel better" : "Back to the full plan"}</button></div>`
         : S.ask && S.asked !== t && !(st && st.done) ? `<div class="msg row apart"><p><b>How do you feel today?</b></p><div class="row"><button type="button" data-act="good">Good</button><button type="button" data-act="unwell">Not great</button></div></div>` : ""}
         ${tooHard ? `<div class="msg stack"><p><b>Your last two rep days felt too hard.</b> Reps should feel controlled, so let's slow them by 10 seconds a mile.</p><div class="row"><button class="go" type="button" data-act="slow" data-id="${lastReps[1].id}">Slow my reps</button><button type="button" data-act="noslow" data-id="${lastReps[1].id}">Keep them</button></div></div>` : ""}
         <div class="ov">${main}<div class="sidecol">
           ${lift ? `<section class="card"><h2>Then lift</h2>${liftRow(lift)}<p>${esc(lift.why)} ${s ? "Run first, then lift a few hours later if you can." : ""}</p></section>` : ""}
           <section class="card"><div class="row apart"><h2>This week</h2><button class="quiet" type="button" data-tab="calendar">Calendar</button></div><div class="strip">${strip}</div><p class="dim">${planned.filter((x) => status(x).done).length} of ${plural(planned.length, "run")} done, ${mi1(sum(mine, "mi"))} of ${Math.round(planned.reduce((q, x) => q + P.miles(x, pace), 0))} miles</p></section>
           ${S.icuKey ? `<section class="card">${syncRow()}</section>` : ""}</div></div>
-        ${S.care[t] || (S.ask && S.asked !== t && !(st && st.done)) ? "" : `<div><button class="quiet" type="button" data-act="unwell">Not feeling well?</button></div>`}</div>`;
+        ${toning() || (S.ask && S.asked !== t && !(st && st.done)) ? "" : `<div><button class="quiet" type="button" data-act="unwell">Not feeling well?</button></div>`}</div>`;
   }
+  const toning = () => Object.keys(S.care).some((d) => d >= today());
   const careEnd = () => { const d = Object.keys(S.care).filter((k) => k >= today()).sort().at(-1); return d && d > today() ? `The full plan is back ${fmt(P.add(d, 1), { weekday: "long", month: "short", day: "numeric" })}.` : "The full plan is back tomorrow."; };
 
   // ---------- not feeling well ----------
@@ -272,7 +312,7 @@
   }
 
   const syncRow = () => `<div class="stack"><div class="row"><button type="button" data-act="sync">Get my latest runs</button><button type="button" data-act="push">Send next 7 days to my watch</button></div>
-    <p class="small dim">${S.lastSync ? `Last updated ${new Date(S.lastSync).toLocaleString("en-US", { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" })}.` : "Not updated yet."} Workouts go to your watch through intervals.icu.</p>${blocked()}</div>`;
+    <p class="small dim">${S.lastSync ? `Last updated ${new Date(S.lastSync).toLocaleString("en-US", { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" })}.` : "Not updated yet."} Workouts go to your watch through intervals.icu.${S.joined ? ` ${esc(matchLine())}` : ""}</p>${blocked()}</div>`;
   const blocked = () => S.hidden ? `<p class="msg small">${plural(S.hidden, "run")} came from Strava, and Strava does not let intervals.icu share the details. Connect your watch straight to intervals.icu to fix this.</p>` : "";
 
   /** The week as seven columns; on a phone the same seven days stack. Each card says why. */
@@ -473,7 +513,7 @@
       mi: a.distance > 0 ? a.distance / 1609.344 : null, hr: a.average_heartrate || null,
     }));
     S.liftDays = list.filter((a) => /weight|strength/i.test(a.type || "") && a.start_date_local).map((a) => String(a.start_date_local).slice(0, 10));
-    S.lastSync = Date.now(); save();
+    S.lastSync = Date.now(); write();
     return S.acts.length;
   }
   async function push() {
@@ -496,6 +536,83 @@
     try { const n = await job(); busy = false; draw(); toast(ok(n)); return true; }
     catch (e) { busy = false; if (btn && btn.isConnected) { btn.disabled = false; btn.textContent = old; } toast(e.message); return false; }
   }
+
+  // ---------- the shared copy ----------
+  // It lives in her own intervals.icu account as one note on January 1, 2026, out of the way of her plan.
+  const SHELF = "2026-01-01", NOTE = "kontra-shared-copy";
+  async function zip(bytes, way) { return new Uint8Array(await new Response(new Blob([bytes]).stream().pipeThrough(way)).arrayBuffer()); }
+  async function pack(doc) {
+    let b = new TextEncoder().encode(JSON.stringify(doc)), kind = "j";
+    if (window.CompressionStream) { b = await zip(b, new CompressionStream("gzip")); kind = "z"; }
+    let t = ""; for (let i = 0; i < b.length; i += 8192) t += String.fromCharCode(...b.subarray(i, i + 8192));
+    return `Kontra keeps two phones matched with this note. Please leave it here.\n\nKONTRA1:${kind}:${btoa(t)}`;
+  }
+  async function unpack(text) {
+    const m = /KONTRA1:([jz]):([A-Za-z0-9+/=]+)/.exec(text || ""); if (!m) return null;
+    try {
+      let b = Uint8Array.from(atob(m[2]), (c) => c.charCodeAt(0)); if (m[1] === "z") b = await zip(b, new DecompressionStream("gzip"));
+      const d = JSON.parse(new TextDecoder().decode(b)), out = {};
+      for (const k in d) if (Array.isArray(d[k]) && d[k][0] > 0) out[k] = [d[k][0], d[k][1] ?? null];
+      return out;
+    } catch { return null; }
+  }
+  let matching = false, again = false, clash = null, late = false, oops = "", quiet = 0, timer = 0;
+  /** Reads the shared copy, merges it with this phone, and writes it back if anything is new.
+      Says "none", "clash", "joined" or "ok". */
+  async function match(leaving) {
+    if (!S.icuKey || clash) return clash ? "clash" : "none";
+    if (matching) { again = true; return "ok"; }
+    matching = true; clearTimeout(timer); timer = 0;
+    try {
+      const key = S.icuKey, list = await icu(`events?oldest=${SHELF}&newest=${SHELF}`);
+      if (!Array.isArray(list)) throw new Error("intervals.icu sent something unexpected. Try again in a minute.");
+      const notes = list.filter((e) => e.category === "NOTE" && (e.external_id === NOTE || /KONTRA1:/.test(e.description || ""))).sort((x, y) => x.id - y.id);
+      let there = {}; for (const n of notes) there = merge(there, await unpack(n.description) || {});
+      if (key !== S.icuKey) return "none";
+      const found = goodProfile(there.profile && there.profile[1]);
+      if (notes.length && !found && !S.joined) throw new Error("The shared copy could not be read. Update the app on both phones and try again.");
+      let news = false, how = "ok";
+      if (!S.joined) {
+        if (!found && !S.ready) return "none";
+        if (found) {
+          const here = flat(), touched = S.ready && Object.keys(here).some((k) => k.includes(":"));
+          if (touched) { stamp(); const m = merge(S.doc, there); if (!alike(m, there)) { clash = there; draw(); scrollTo(0, 0); return "clash"; } }
+          apply(there); S.ready = true; news = true; how = "joined";
+        }
+        S.joined = true;
+      }
+      stamp();
+      const m = merge(S.doc, there);
+      if (!alike(m, S.doc)) { apply(m); news = true; }
+      write();
+      if (news) { rebuild(); if (how === "ok") refresh(); }
+      if (!alike(m, there) || notes.length !== 1) {
+        const text = await pack(m), body = JSON.stringify({ category: "NOTE", start_date_local: `${SHELF}T00:00:00`, name: "Kontra shared copy", description: text, external_id: NOTE });
+        const opt = { method: notes.length ? "PUT" : "POST", body, keepalive: !!leaving && body.length < 6e4 };
+        const back = await icu(notes.length ? `events/${notes[0].id}` : "events", opt);
+        // Trust it only if the whole note came back; a cut-off copy must never look like success.
+        const whole = (e) => !!e && (e.description || "").includes(text.slice(text.indexOf("KONTRA1:"))), id = back && back.id;
+        if (!whole(back) && !(id && whole(await icu(`events/${id}`)))) throw new Error("intervals.icu did not keep the whole shared copy. Your plan is safe on this phone.");
+        for (const n of notes.slice(1)) await icu(`events/${n.id}`, { method: "DELETE" });
+      }
+      S.matched = Date.now(); oops = ""; quiet = 0; write();
+      return how;
+    } catch (e) { oops = e.message; quiet = Date.now() + 12e4; throw e; }
+    finally { matching = false; if (again) { again = false; later(); } }
+  }
+  /** A moment after a change, so several quick changes go together. */
+  function later() { if (!S.joined || !S.icuKey) return; clearTimeout(timer); timer = setTimeout(() => match().catch(() => {}), 1200); }
+  /** Show what the other phone changed, but never while she is in the middle of something. */
+  function refresh() { if (sheet.open || tab === "settings") { late = true; return; } late = false; draw(); }
+  sheet.addEventListener("close", () => { if (late) refresh(); });
+  addEventListener("online", () => { if (S.joined) match().catch(() => {}); });
+  setInterval(() => { if (S.joined && S.icuKey && !document.hidden && Date.now() > quiet) match().catch(() => {}); }, 20000);
+  function clashCard() {
+    const n = logged(clash), h = Object.values(S.log).filter((l) => l.done).length;
+    return `<div class="wrap clash"><section class="card"><h2>There are two plans. Which one should both phones use?</h2><p>The one you pick replaces the other on both phones.</p>
+      <div class="row"><button class="go" type="button" data-act="useshared">The shared plan (${n} logged)</button><button type="button" data-act="usemine">This phone's plan (${h} logged)</button></div></section></div>`;
+  }
+  const matchLine = () => (oops ? `The phones could not match just now. ${oops}` : S.matched ? `Phones matched ${new Date(S.matched).toLocaleString("en-US", { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" })}.` : "");
 
   // ---------- setting up ----------
   const DISTS = [["5k", "5K"], ["10k", "10K"], ["half", "Half"], ["full", "Marathon"]];
@@ -531,16 +648,21 @@
       <li><div><b>Turn on workouts for your watch</b>In the same place, tick "Upload planned workouts". This puts each day's run on your wrist. Not every brand has it.</div></li>
       <li><div><b>Set your threshold pace</b>In Settings, under Run, set threshold pace to <b style="display:inline">${P.mmss(pace.threshold)} per mile</b>.</div></li>
       <li><div><b>Copy your API key</b>It is at the bottom of the Settings page, under Developer Settings. Paste it here. It is like a password, so do not share it.</div></li></ol>
-    <div><label for="ikey">API key</label><input id="ikey" type="password" autocomplete="off" autocapitalize="off" spellcheck="false" value="${esc(S.icuKey)}"><p class="small dim" style="margin-top:6px">Saved on this phone only, and sent only to intervals.icu.</p></div>
+    <div><label for="ikey">API key</label><input id="ikey" type="password" autocomplete="off" autocapitalize="off" spellcheck="false" value="${esc(S.icuKey)}"><p class="small dim" style="margin-top:6px">Saved on this phone only, and sent only to intervals.icu. Your plan and log are also kept in that account, so a second phone can match.</p></div>
     <p class="msg bad" id="kerr" hidden></p>`;
   const installed = () => matchMedia("(display-mode: standalone)").matches || navigator.standalone === true;
 
+  let joining = false;
+  const joinForm = () => `<form class="form card" id="keyform" novalidate><h2>Match another phone</h2><p>Use this if the app is already set up on another phone. Both will show the same plan, runs, lifts and changes.</p>
+    <ol class="do"><li><div><b>Connect the first phone</b>On that phone, open Settings and connect intervals.icu.</div></li><li><div><b>Paste the same API key here</b>It is at the bottom of the intervals.icu Settings page. It opens the whole intervals.icu account, so only use it on a phone you both trust.</div></li></ol>
+    <div><label for="ikey">API key</label><input id="ikey" type="password" autocomplete="off" autocapitalize="off" spellcheck="false"></div><p class="msg bad" id="kerr" hidden></p>
+    <div class="row"><button class="go">Match phones</button><button type="button" data-act="back">Back</button></div></form>`;
   function welcome() {
     const dots = `<p class="dim dots">Step ${step + 1} of 4</p>`;
     const bodies = [
       () => `<div class="form card"><h2>Welcome</h2><p>This is your plan for the New York City Marathon on November 7, 2027. Each day it tells you one thing to run and how it should feel.</p>
         ${installed() ? `<p class="msg">You opened this from your home screen, so you are ready to go.</p>` : `<ol class="do"><li><div><b>Put it on your home screen first</b>On iPhone: open this page in Safari, tap Share, then Add to Home Screen. On Android: open the menu in Chrome, then Add to Home screen.</div></li><li><div><b>Open it from there</b>On iPhone, the home screen app keeps its own data. Setting up in the browser means doing it twice.</div></li></ol>`}
-        <div class="row"><button class="go" type="button" data-act="next">${installed() ? "Start" : "Continue"}</button><button type="button" data-act="restore">I have a backup</button></div></div>`,
+        <div class="row"><button class="go" type="button" data-act="next">${installed() ? "Start" : "Continue"}</button><button type="button" data-act="join">Match another phone</button><button type="button" data-act="restore">I have a backup</button></div></div>`,
       () => `<form class="form card" id="runner" novalidate><h2>About your running</h2>${runnerForm(S.profile)}<div class="row"><button class="go">Continue</button><button type="button" data-act="back">Back</button></div></form>`,
       () => `<form class="form card" id="keyform" novalidate><h2>Connect intervals.icu</h2><p>It passes your runs from your watch to this app, and your workouts from this app to your watch.</p>${icuSteps()}<div class="row"><button class="go">Connect</button><button type="button" data-act="next">Do this later</button><button type="button" data-act="back">Back</button></div></form>`,
       () => { const w = weeks.find((x) => x.sessions.length >= 3) || weeks[0]; return `<div class="form card"><h2>You are set</h2><p>These paces come from your race time. They will feel slower than you expect, and that is on purpose.</p>
@@ -549,26 +671,26 @@
         <p class="dim">New to this much running, hurt, pregnant or managing a health condition? Check with your doctor before you start.</p>
         <div class="row"><button class="go" type="button" data-act="finish">Open my plan</button><button type="button" data-act="back">Back</button></div></div>`; },
     ];
-    return `<div class="welcome"><div class="wrap"><div class="hello"><img src="logo.png" alt="" width="76" height="68"><div><p class="mark">KONTRA</p><p class="dim">New York City Marathon 2027</p></div></div>${dots}${bodies[step]()}</div></div>`;
+    return `<div class="welcome"><div class="wrap"><div class="hello"><img src="logo.png" alt="" width="76" height="68"><div><p class="mark">KONTRA</p><p class="dim">New York City Marathon 2027</p></div></div>${joining ? joinForm() : dots + bodies[step]()}</div></div>`;
   }
 
   // ---------- settings ----------
   function settings() {
     return `<div class="wrap">${head("Settings")}
-      <section class="card"><h2>Not feeling well?</h2>${Object.keys(S.care).some((d) => d >= today()) ? `<p>Your plan is toned down. ${careEnd()}</p><div><button type="button" data-act="better">${S.care[today()] === "rest" ? "I feel better" : "Back to the full plan"}</button></div>` : `<p>Tone down today or the rest of this week. Your plan picks up again by itself.</p><div><button type="button" data-act="unwell">Tone it down</button></div>`}
+      <section class="card"><h2>Not feeling well?</h2>${toning() ? `<p>Your plan is toned down. ${careEnd()}</p><div><button type="button" data-act="better">${S.care[today()] === "rest" ? "I feel better" : "Back to the full plan"}</button></div>` : `<p>Tone down today or the rest of this week. Your plan picks up again by itself.</p><div><button type="button" data-act="unwell">Tone it down</button></div>`}
         <label class="check"><input type="checkbox" id="ask" ${S.ask ? "checked" : ""}><span>Ask how I feel each day I open the app</span></label></section><div class="two">
       <form class="form card" id="runner" novalidate><h2>Your running</h2><p class="dim">Update your race time whenever you race. The paces change with it.</p>${runnerForm(S.profile)}
         ${S.profile.repAdj ? `<div class="msg row apart"><span>Reps are slowed by ${S.profile.repAdj} seconds a mile.</span><button type="button" data-act="resetadj">Undo</button></div>` : ""}
         <div><button class="go">Save</button></div></form>
-      <div class="sidecol"><form class="form card" id="keyform" novalidate><h2>intervals.icu</h2>${S.icuKey ? `<p>Connected.</p>` : ""}${icuSteps()}<div class="row"><button class="go">${S.icuKey ? "Update key" : "Connect"}</button>${S.icuKey ? `<button type="button" data-act="disconnect">Disconnect</button>` : ""}</div></form>
+      <div class="sidecol"><form class="form card" id="keyform" novalidate><h2>intervals.icu</h2>${S.icuKey ? `<p>Connected. ${esc(matchLine())}</p><p>To match a second phone, open the app there, tap Match another phone, and paste this same key.</p>` : ""}${icuSteps()}<div class="row"><button class="go">${S.icuKey ? "Update key" : "Connect"}</button>${S.icuKey ? `<button type="button" data-act="disconnect">Disconnect</button>` : ""}</div></form>
       <form class="form card" id="capyform" novalidate><h2>Your capybara</h2><div><label for="cname">His name</label><input id="cname" maxlength="20" autocomplete="off" value="${esc(S.capy)}"></div><div><button>Save name</button></div>
         <fieldset id="motion"><legend>Animations</legend><div class="pick">${[["auto", "Match my phone"], ["on", "On"], ["off", "Off"]].map(([v, t]) => `<label><input type="radio" name="motion" value="${v}" ${S.motion === v ? "checked" : ""}><span>${t}</span></label>`).join("")}</div></fieldset></form>
-      <section class="form card"><h2>Backup</h2><p>Everything lives on this phone. Save a copy now and then, and before you change phones. Your API key is left out.</p><div class="row"><button type="button" data-act="backup">Save a backup</button><button type="button" data-act="restore">Restore a backup</button></div></section></div></div></div>`;
+      <section class="form card"><h2>Backup</h2><p>Save a copy now and then, and before you change phones. Your API key is left out.</p><div class="row"><button type="button" data-act="backup">Save a backup</button><button type="button" data-act="restore">Restore a backup</button></div></section></div></div></div>`;
   }
 
   // ---------- backup ----------
   async function backup() {
-    const name = `kontra-${today()}.json`, file = new File([JSON.stringify({ ...S, icuKey: "" })], name, { type: "application/json" });
+    const name = `kontra-${today()}.json`, file = new File([JSON.stringify({ ...S, icuKey: "", doc: {}, joined: false, matched: null })], name, { type: "application/json" });
     if (navigator.canShare && navigator.canShare({ files: [file] })) { try { await navigator.share({ files: [file] }); return; } catch (e) { if (e.name === "AbortError") return; } }
     const a = document.createElement("a"); a.href = URL.createObjectURL(file); a.download = name; a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 5000);
   }
@@ -578,8 +700,8 @@
       try {
         const d = JSON.parse(await i.files[0].text()), p = d.profile;
         if (d.v !== 1 || !/^\d{4}-\d\d-\d\d$/.test(d.start) || !P.DIST[p.raceDist] || !(p.raceSec > 0) || !["low", "mid", "high"].includes(p.level)) throw 0;
-        if (S.ready && !confirm("Replace everything in the app with this backup?")) return;
-        S = { ...fill(d), icuKey: S.icuKey, ready: true }; save(); rebuild(); go("home"); toast("Backup restored");
+        if (S.ready && !confirm(S.joined ? "Replace everything on both phones with this backup?" : "Replace everything in the app with this backup?")) return;
+        S = { ...fill(d), icuKey: S.icuKey, ready: true, doc: S.doc, joined: S.joined, matched: S.matched }; save(); rebuild(); go("home"); toast("Backup restored");
       } catch { toast("That file is not a Kontra backup."); }
     };
     i.click();
@@ -598,7 +720,7 @@
     document.documentElement.classList.toggle("move", moving());
     $("#gear").toggleAttribute("aria-current", tab === "settings");
     document.body.classList.toggle("in", S.ready);
-    $("#main").innerHTML = S.ready ? VIEWS[tab]() : welcome();
+    $("#main").innerHTML = (clash && S.ready ? clashCard() : "") + (S.ready ? VIEWS[tab]() : welcome());
     const r = $("#runner"); if (r) r.onsubmit = (e) => { e.preventDefault(); const p = readRunner(r); if (!p) return;
       const shape = p.days !== S.profile.days || p.longDay !== S.profile.longDay;
       S.profile = p; if (!S.start) S.start = today(); if (shape) S.moves = {}; save(); rebuild();
@@ -607,19 +729,30 @@
     const mo = $("#motion"); if (mo) mo.onchange = (e) => { S.motion = e.target.value; save(); document.documentElement.classList.toggle("move", moving()); };
     const ask = $("#ask"); if (ask) ask.onchange = () => { S.ask = ask.checked; save(); };
     const k = $("#keyform"); if (k) k.onsubmit = async (e) => {
-      e.preventDefault(); const v = $("#ikey", k).value.trim(), er = $("#kerr", k), old = S.icuKey;
+      e.preventDefault(); const v = $("#ikey", k).value.trim(), er = $("#kerr", k), old = S.icuKey, was = S.joined;
       if (!/^[\x21-\x7e]{8,}$/.test(v)) { er.textContent = "Paste the whole key from intervals.icu."; er.hidden = false; return; }
-      S.icuKey = v; if (!S.start) S.start = today();
+      if (v !== old) S.joined = false; clash = null; S.icuKey = v; if (!S.start) S.start = today();
       const btn = $(".go", k); btn.disabled = true; btn.textContent = "Checking…";
-      try { const n = await pull(); save(); if (!S.ready) step = 3; draw(); scrollTo(0, 0); toast(`Connected. Found ${plural(n, "run")}.`); }
-      catch (x) { S.icuKey = old; save(); er.textContent = x.message; er.hidden = false; btn.disabled = false; btn.textContent = "Connect"; }
+      try {
+        const n = await pull(), fresh = !S.ready, how = await match().catch((x) => { if (joining) throw x; return "ok"; });
+        if (joining && how === "none") throw new Error("There is no shared plan in that account yet. Connect intervals.icu on the first phone, then try again.");
+        joining = false; if (how === "joined") { rebuild(); go("home"); toast("Matched. Both phones now show the same plan."); return; }
+        save(); if (fresh) step = 3; draw(); scrollTo(0, 0); toast(`Connected. Found ${plural(n, "run")}.`);
+      }
+      catch (x) { S.icuKey = old; S.joined = was; if (joining) S.start = null; write(); er.textContent = x.message; er.hidden = false; btn.disabled = false; btn.textContent = joining ? "Match phones" : "Connect"; }
     };
   }
-  function go(t) { tab = t; draw(); scrollTo(0, 0); enter(); }
+  function go(t) { tab = t; late = false; draw(); scrollTo(0, 0); enter(); }
   less.addEventListener?.("change", () => { if (!sheet.open && tab !== "settings") draw(); });
   const ACT = {
-    next() { step++; draw(); scrollTo(0, 0); }, back() { step--; draw(); scrollTo(0, 0); },
-    finish() { S.ready = true; save(); go("home"); party(); },
+    next() { step++; draw(); scrollTo(0, 0); }, join() { joining = true; draw(); scrollTo(0, 0); }, back() { if (joining) joining = false; else step--; draw(); scrollTo(0, 0); },
+    useshared() { apply(clash); clash = null; S.joined = true; write(); rebuild(); go("home"); match().catch(() => {}); toast("Matched. Both phones now show the shared plan."); },
+    usemine() {
+      const now = Date.now(); for (const k in clash) if (mine(k)) S.doc[k] = [Math.max(now, clash[k][0] + 1), null];
+      const f = flat(); for (const k in f) S.doc[k] = [Math.max(now, (S.doc[k] ? S.doc[k][0] : 0) + 1), f[k]];
+      clash = null; S.joined = true; write(); draw(); match().then(() => toast("Matched. Both phones now use this phone's plan."), (e) => toast(e.message));
+    },
+    finish() { S.ready = true; if (S.icuKey && !S.joined) match().catch(() => {}); save(); go("home"); party(); },
     pet(b) {
       const l = JSON.parse(b.dataset.lines); talk = (talk + 1) % l.length; const p = $("#line"); p.textContent = l[talk]; if (moving()) p.animate([{ opacity: 0, transform: "translateY(4px)" }, { opacity: 1, transform: "none" }], { duration: 200, easing: OUT });
       b.classList.remove("petted"); void b.offsetWidth; b.classList.add("petted");
@@ -634,12 +767,12 @@
     },
     liftdone(b) { const was = mood(); talk = 0; S.log[b.dataset.id] = { done: true }; save(); shut(); draw(); party(); toast(mood() > was ? `Lifting done. ${S.capy} is happier.` : "Lifting done"); },
     connect() { go("settings"); $("#keyform")?.scrollIntoView(); },
-    sync(b) { run(pull, b, (n) => `Up to date. ${plural(n, "run")} found.`); },
+    sync(b) { run(async () => { const n = await pull(); await match().catch(() => {}); return n; }, b, (n) => oops ? "Your runs are up to date, but the phones could not match just now." : `Up to date. ${plural(n, "run")} found.`); },
     push(b) { run(push, b, (n) => (n ? `${plural(n, "workout")} sent to intervals.icu.` : "Nothing left to send in the next 7 days.")); },
     slow(b) { S.profile.repAdj = (S.profile.repAdj || 0) + 10; S.profile.adjAt = b.dataset.id; save(); rebuild(); draw(); toast("Your reps are now 10 seconds a mile slower."); },
     noslow(b) { S.profile.adjAt = b.dataset.id; save(); draw(); },
     resetadj() { S.profile.repAdj = 0; save(); rebuild(); draw(); },
-    disconnect() { S.icuKey = ""; save(); draw(); toast("Disconnected. The runs you already have stay."); },
+    disconnect() { S.icuKey = ""; S.joined = false; S.matched = null; clash = null; oops = ""; write(); draw(); toast("Disconnected. This phone keeps what it has and stops matching."); },
     skip(b) { S.log[b.dataset.id] = { ...S.log[b.dataset.id], skipped: true, done: false }; save(); shut(); draw(); toast("Skipped. Carry on with the next one."); },
     unskip(b) { delete S.log[b.dataset.id].skipped; save(); openSession(b.dataset.id); draw(); },
     undo(b) { delete S.log[b.dataset.id]; save(); shut(); draw(); },
@@ -657,10 +790,13 @@
   // Opened again on a later day: show that day, and fetch new runs quietly.
   let shown = today();
   async function wake() {
-    if (document.visibilityState !== "visible" || !S.ready) return;
+    // Leaving with a change still waiting: send it now.
+    if (document.visibilityState !== "visible") { if (timer) match(true).catch(() => {}); return; }
+    if (!S.ready) return;
+    if (S.icuKey) match().catch(() => {});
     const typing = sheet.open || tab === "settings";
     if (shown !== today() && !typing) { shown = today(); calWeek = null; draw(); }
-    if (S.icuKey && !busy && (!S.lastSync || Date.now() - S.lastSync > 36e5)) { busy = true; try { await pull(); if (!sheet.open && tab !== "settings") draw(); } catch { /* the button reports errors */ } busy = false; }
+    if (S.icuKey && !busy && (!S.lastSync || Date.now() - S.lastSync > 6e5)) { busy = true; try { await pull(); if (!sheet.open && tab !== "settings") draw(); } catch { /* the button reports errors */ } busy = false; }
   }
   document.addEventListener("visibilitychange", wake);
 
