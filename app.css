@@ -260,3 +260,17 @@ details summary{cursor:pointer;min-height:44px;display:flex;align-items:center;f
 .picks{display:flex;flex-wrap:wrap;gap:8px}.picks [aria-pressed=true]{background:#fff;color:#111;font-weight:600}
 .move .capy .pal{animation:pal 1.7s ease-in-out infinite alternate;transform-origin:0 0}@keyframes pal{from{transform:none}to{transform:translateY(-2.500px) rotate(-3deg)}}
 @media(max-width:860px){.picks{flex-wrap:nowrap;overflow-x:auto;margin-inline:-20px;padding:3px 20px;scrollbar-width:none}.picks button{flex:none}}
+.tells.guide{max-width:560px}.tells.guide .talk::after{bottom:40px}@media(max-width:520px){.tells.guide{grid-template-columns:minmax(0,1fr) 92px}.tells.guide .who{order:0;margin:0;width:92px}.tells.guide .talk::after{right:-9px;top:auto;bottom:34px;transform:rotate(45deg) skew(12deg,12deg)}}
+@media(max-width:520px){.neon .tells .who{margin-top:-84px}}
+.result+.tells .who{margin-top:0!important}
+/* how her workouts are going */
+.report{gap:24px}.notes{display:grid;grid-template-columns:repeat(auto-fit,minmax(230px,1fr));gap:10px}.note{background:var(--soft);border-radius:14px;padding:14px 16px;border-left:5px solid var(--n)}.note p{margin:4px 0 0}.note.good{--n:var(--reps)}.note.over{--n:var(--run)}.note.under{--n:var(--easy)}
+.legend{display:flex;flex-wrap:wrap;gap:6px 16px;margin:0}.legend span{display:inline-flex;gap:7px;align-items:center}.legend i{width:16px;height:16px;border-radius:4px;display:grid;place-items:center;font-size:9px}
+.report i{font-style:normal;color:#161516;font-weight:600}.report i.ok{background:var(--reps)}.report i:is(.over,.fast,.hot){background:var(--run)}.report i.slow{background:var(--easy)}
+.mix{display:grid;grid-template-columns:104px minmax(0,1fr) 46px;gap:12px;align-items:center;min-height:36px}.mix>b{text-align:right}.parts{display:flex;gap:2px;height:22px}.parts i{border-radius:4px;display:grid;place-items:center;font-size:13px;min-width:4px}
+.repgrid{display:grid;gap:4px}.repgrid button{display:grid;grid-template-columns:104px minmax(0,1fr);gap:12px;align-items:center;background:none;border:0;padding:0;min-height:44px;text-align:left;border-radius:8px}.repgrid button>.small{white-space:nowrap;font-size:13px}.cells{display:grid;gap:2px}.cells i{height:26px;border-radius:4px;display:grid;place-items:center;font-size:10px}
+.tests>div{grid-template-columns:62px minmax(0,1fr) 118px!important}.plain{margin:0;padding-left:18px;display:grid;gap:8px}.vs.five td,.vs.five th{padding-right:8px}
+@media(max-width:520px){.mix{grid-template-columns:92px minmax(0,1fr) 42px;gap:8px}.repgrid button{grid-template-columns:92px minmax(0,1fr);gap:8px}}
+.repgrid .small .dim{margin-left:6px}
+/* race and test days sit on a white card */
+.neon[style*="--race"] .tells .talk,.neon[style*="--race"] .tells .talk::after{background:#e9e8ec}.neon .bars i[style*="--race"]{background:#111!important}

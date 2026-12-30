@@ -36,6 +36,7 @@
       short: range(at(9.3206) + adj, 6),    // about 15K race pace
       medium: range(hp + adj, 6),           // about half marathon pace
       long: range(at(18.6411) + adj, 6),    // about 30K race pace
+      test: range(at(DIST["5k"]), 8),       // what a 5K test should come out at
       race: [Math.round(marathon / FULL_MI), Math.round(careful / FULL_MI)],
       finish: [marathon, careful],
       // The pace she could race for one hour: what intervals.icu calls threshold.
@@ -75,7 +76,7 @@
     { to: 4, name: "Settle in", say: "Learn how controlled the reps should feel." },
     { to: 8, name: "Build", say: "Long runs pass two hours. Easy days stay easy." },
     { to: 12, name: "Strongest weeks", say: "The most training you will do. Sleep and eat to match." },
-    { to: 15, name: "Peak", say: "Your longest runs. Practise breakfast, gels and shoes." },
+    { to: 15, name: "Peak", say: "Your longest runs. Practice breakfast, gels and shoes." },
     { to: 18, name: "Taper", say: "Less running so you arrive fresh. Feeling restless is normal." },
   ];
   // Between now and July: the same week, kept gentle, repeating every four.
@@ -119,6 +120,7 @@
     long:   { label: "Long reps",   feel: "Comfortably hard. Almost relaxed for the first half." },
     longrun:{ label: "Long run",    feel: "Slow enough to chat. Finish tired, not wrecked." },
     lift:   { label: "Lifting",     feel: "Stop every set with two or three good reps left." },
+    test:   { label: "Test day",    feel: "Hard but even. The first mile feels almost too easy, the last one takes all you have." },
     race:   { label: "Race day",    feel: "Hold back until mile 20, then use what is left." },
     rest:   { label: "Rest",        feel: "" },
   };
@@ -131,6 +133,8 @@
     // The last rest runs straight into the cool-down, so it is not counted.
     return { type, title: `${n} × ${min} min reps`, steps, min: 22 + n * min + (n - 1) * rest, work: n * min };
   }
+  /** A 5K test: warm up, five hard kilometers, jog home. The minutes are a guess, only for her calendar. */
+  const test = () => ({ type: "test", title: "5K test", steps: [{ k: "warm", min: 15, pace: "easy" }, { k: "test", min: 28, pace: "test" }, { k: "cool", min: 10, pace: "easy" }], min: 53, work: 0 });
   const easy = (min, title) => ({ type: "easy", title: title || `${min} min easy run`, steps: [{ k: "easy", min, pace: "easy" }], min, work: 0 });
   function longRun(min, rp) {
     if (!rp) return { type: "longrun", title: `${durText(min)} long run`, steps: [{ k: "easy", min, pace: "easy" }], min, work: 0 };
@@ -216,9 +220,11 @@
     if (s.type === "easy") {
       if (after && after.type === "race") return "Just enough to loosen your legs for tomorrow.";
       if (after && after.type === "longrun") return "Short, so your legs are fresh for the long run tomorrow.";
+      if (before && before.type === "test") return "Your legs recover from yesterday's test while you still build endurance.";
       if (before && isReps(before.type)) return "Your legs recover from yesterday's reps while you still build endurance.";
       return "Easy miles build the endurance a marathon needs.";
     }
+    if (s.type === "test") return "Shows how fit you are right now, so your paces fit you and not an old race.";
     if (s.type === "longrun") {
       if (s.racePart) return "Race pace on tired legs, which is what the last miles in New York feel like.";
       if (taper) return "Shorter now, so you reach the start line fresh.";
@@ -241,6 +247,8 @@
     if (s.type === "lift") return { work: s.n ? "One leg at a time, plus your upper body. Every running step is a one-leg hop, so this keeps your hips level and your stride even." : "Your squat, your hamstrings, your calves and your core. They hold you upright when a run gets long.",
       why: s.why + (c && c.reps ? " It shares the day with your reps, so your easy days stay easy." : ""), tip: "Run first if you can, then lift a few hours later. Stop each set with two or three good reps left." };
     if (s.type === "race") return { work: "Everything. Your long runs, your reps, your patience.", why: s.why, tip: "Start slower than feels right. The first bridge climbs for a mile, so let people pass you." };
+    if (s.type === "test") return { work: "Nothing new today. We are measuring: 5 kilometers, or 3.1 miles, as fast as you can hold evenly. It tells us your real paces and your real heart rate limits.",
+      why: `${s.why} This is an easier week, so your legs are fresh.`, tip: "Pick a flat route. Hold back in the first mile, then build. If you feel ill or something hurts, move it or do easy running instead. The test can wait." };
     if (s.type === "easy") return { work: `Your endurance. ${s.min} easy minutes help your heart move more blood with each beat and teach your legs to burn fuel slowly.`,
       why: s.why, tip: "If you can't tell me a whole story, slow down. Walking up a hill counts." };
     if (s.type === "longrun") return { work: s.racePart ? `Endurance first, then ${s.racePart} minutes at race pace, so your legs learn that speed when they are already tired.` : `Staying power. ${durText(s.min)} on your feet toughens your legs and teaches your body to make its fuel last.`,
@@ -270,7 +278,8 @@
     } else {
       const extra = profile.days >= 6 ? easy(30) : null;
       const second = profile.days >= 5 ? easy(w.e[1]) : null;
-      const thu = w.oneRepDay ? easy(w.e[1]) : reps(w.h);
+      // Tests fall in the easier weeks, when she is fresh, and stop well before the race.
+      const thu = w.oneRepDay ? easy(w.e[1]) : w.down && profile.tests !== false ? test() : reps(w.h);
       d = [null, reps(w.t), easy(w.e[0]), thu, extra, second, longRun(w.long, w.rp)];
       if (profile.longDay === "sat") d.push(d.shift()); // whole week one day earlier
     }
@@ -313,7 +322,7 @@
   function miles(s, P) {
     if (s.type === "race") return FULL_MI;
     const mid = (k) => (P[k][0] + P[k][1]) / 2 / 60;
-    return s.steps.reduce((t, x) => t + (x.k === "set"
+    return s.steps.reduce((t, x) => t + (x.k === "test" ? DIST["5k"] : x.k === "set"
       ? x.n * x.min / mid(x.pace) + (x.n - 1) * x.rest / mid("easy") : x.min / mid(x.pace)), 0);
   }
 
@@ -338,6 +347,7 @@
     return s.steps.map((x) => {
       if (x.k === "warm") return [`${x.min} min`, "Easy jog to warm up"];
       if (x.k === "cool") return [`${x.min} min`, "Easy jog to finish"];
+      if (x.k === "test") return ["3.1 miles", `As fast as you can hold evenly. Around ${p("test")} is a good start.`];
       if (x.k === "race") return [`${x.min} min`, `Race pace, ${p("race")}`];
       if (x.k === "set") return [`${x.n} × ${x.min} min`, `${x.pace === "race" ? "Race pace, " : ""}${p(x.pace)}. Jog or walk ${x.rest} min between each.`];
       return [durText(x.min), `Easy, ${p("easy")} or slower`];
@@ -350,6 +360,7 @@
     const out = [];
     for (const x of s.steps) {
       if (x.k === "warm") out.push("Warmup", `- ${x.min}m ${p("easy")}`, "");
+      else if (x.k === "test") out.push("5K test", `- 5km ${p("test")}`, "");
       else if (x.k === "cool") out.push("Cooldown", `- ${x.min}m ${p("easy")}`, "");
       else if (x.k === "set") out.push(`Main set ${x.n}x`, `- ${x.min}m ${p(x.pace)}`, `- ${x.rest}m ${p("easy")}`, "");
       else out.push(`- ${x.min}m ${p(x.pace)}`, "");
@@ -363,6 +374,7 @@
     if (s.type === "race") return P.race;
     const set = s.steps.find((x) => x.k === "set");
     if (isReps(s.type)) return P[set.pace];
+    if (s.type === "test") return P.test;
     return [0, 1].map((i) => {
       let min = 0, mi = 0; const put = (m, k) => { min += m; mi += m * 60 / P[k][i]; };
       for (const x of s.steps) if (x.k === "set") { put(x.n * x.min, x.pace); put((x.n - 1) * x.rest, "easy"); } else put(x.min, x.pace);
@@ -386,6 +398,30 @@
     });
     return best.map((l) => [Math.round(l.pace), Math.round(l.hr)]);
   }
+  /** The fastest stretch of whole laps that adds up to about 5 kilometers, as [[seconds for 5 km, heart rate]], or []. */
+  function findTest(laps) {
+    const all = (Array.isArray(laps) ? laps : []).map((l) => ({ sec: l.moving_time || l.elapsed_time || 0, m: l.distance || 0, hr: l.average_heartrate || 0 })).filter((l) => l.sec > 0 && l.m > 0);
+    let best = null;
+    all.forEach((_, i) => {
+      let sec = 0, m = 0, beat = 0;
+      for (const l of all.slice(i)) {
+        sec += l.sec; m += l.m; beat += l.hr * l.sec; if (m > 5400) break;
+        if (m >= 4750) { const five = sec * Math.pow(5000 / m, 1.06); if (five > 780 && five < 3600 && (!best || five < best[0])) best = [Math.round(five), Math.round(beat / sec)]; }
+      }
+    });
+    return best ? [best] : [];
+  }
+  /** How far a 5K puts her from the race her paces come from, in percent. */
+  const fitOf = (profile, sec) => Math.round((raceTime(sec, DIST["5k"], HALF_MI) / raceTime(profile.raceSec, DIST[profile.raceDist], HALF_MI) - 1) * 1000) / 10;
+  /** The same from an ordinary run: pace in seconds a mile, how it felt to talk, and heart rate if her limit is known.
+      Nearer her limit means that pace is nearer the one she could race for an hour. */
+  function fitFromRun(profile, sec, hr, limit, talk) {
+    if (!(sec > 300 && sec < 1500)) return null;
+    const said = { full: 0.81, short: 0.92, none: 1 }[talk], beat = hr > 90 && limit > 120 && hr / limit > 0.78 && hr / limit < 1.06 ? 1 - 1.2 * (1 - hr / limit) : null;
+    const share = beat && said ? (beat + said) / 2 : beat || said; if (!share) return null;
+    const plain = paces({ ...profile, fit: 0, repAdj: 0 });
+    return Math.max(-3, Math.min(16, Math.round((sec * share / plain.threshold - 1) * 1000) / 10));
+  }
   const REP_GRACE = 3, EASY_GRACE = 10; // seconds a mile a watch can be off by
   const repIs = (sec, [fast, slow]) => (sec < fast - REP_GRACE ? "fast" : sec > slow + REP_GRACE ? "slow" : "ok");
   const names = (n) => (n.length > 3 ? `${n.length} reps were` : n.length > 1 ? `Reps ${n.slice(0, -1).join(", ")} and ${n.at(-1)} were` : `Rep ${n[0]} was`);
@@ -395,18 +431,53 @@
     if (!r || !ran || r.t === "race") return null;
     const short = ran.min > 0 && ran.min < r.m * 0.75;
     if (isReps(r.t)) {
-      if (!r.r || !r.r.length) return short ? { head: "Cut short", say: "That still counts. Carry on with the next one.", kept: false } : null;
+      if (!r.r || !r.r.length) {
+        if (short) return { head: "Cut short", say: "That still counts. Carry on with the next one.", kept: false };
+        // No laps: all we can compare is the whole run, warm-up and rests included.
+        const all = ran.mi > 0 && ran.min > 0 ? ran.min * 60 / ran.mi : 0, plan = r.mi > 0 ? r.m * 60 / r.mi : 0; if (!all || !plan) return null;
+        const off = (all - plan) / plan, kept = Math.abs(off) <= 0.06;
+        return { head: kept ? "About right overall" : off < 0 ? "Fast overall" : "Slower overall", kept, rough: true,
+          say: kept ? "Your average for the whole run matches the plan. With laps I could check each rep too." : off < 0 ? "The whole run was quicker than planned. Slow the warm-up and the reps, so you finish able to do two more." : "The whole run was slower than planned. A longer rest, heat or hills can do that, so do not chase it." };
+      }
       const is = r.r.map(([sec]) => repIs(sec, r.p)), at = (k) => is.flatMap((x, i) => (x === k ? [i + 1] : [])), ok = at("ok").length, fast = at("fast"), slow = at("slow");
       const seen = r.r.length < r.n ? ` Your watch recorded ${r.r.length} of the ${r.n} reps.` : "";
+      const third = Math.max(1, Math.floor(r.r.length / 3)), avg = (l) => l.reduce((t, [x]) => t + x, 0) / l.length, drift = r.r.length > 2 ? Math.round(avg(r.r.slice(-third)) - avg(r.r.slice(0, third))) : 0;
+      const high = r.z ? r.r.flatMap(([, h], i) => (h > r.z + 3 ? [i + 1] : [])) : [], hot = high.length;
+      const fade = drift >= 8 ? ` You started about ${drift} seconds a mile faster than you finished, so begin slower.` : drift <= -8 && fast.length < r.r.length / 2 ? " You got faster as you went, which is a sign of good control." : "";
+      const heart = hot >= r.r.length / 2 && hot ? ` Your heart went above ${Math.round(r.z)} bpm in ${hot} of them, so ease off next time even if the pace looks right.` : hot ? ` Your heart climbed above ${Math.round(r.z)} bpm in rep${hot > 1 ? "s" : ""} ${high.join(" and ")}, so start a little easier.` : "";
       return { head: `${ok} of ${r.n} on target`, kept: ok > r.n / 2,
         say: (fast.length && fast.length >= slow.length ? `${names(fast)} a bit fast. Next time, hold back so every rep feels the same.`
-          : slow.length ? `${names(slow)} a bit slow. Heat, hills and tired legs all do that, so do not chase it.` : "Smooth and controlled. That is exactly how reps should go.") + seen };
+          : slow.length ? `${names(slow)} a bit slow. Heat, hills and tired legs all do that, so do not chase it.` : heart ? "The pace was right." : "Smooth and controlled. That is exactly how reps should go.") + fade + heart + seen };
     }
     const pace = ran.mi > 0 && ran.min > 0 ? ran.min * 60 / ran.mi : 0, kept = pace > 0 && pace >= r.p[0] - EASY_GRACE;
     if (pace && !kept) return { head: "A bit fast", say: r.t === "longrun" ? "Slow long runs work better. Save the speed for your rep days." : "Easy days are for recovering. Slow down until you can chat in full sentences, and the reps will feel better.", kept };
     if (short) return { head: "Cut short", say: "That still counts. Carry on with the next one.", kept };
     if (ran.min > r.m * 1.3 && ran.min > r.m + 10) return { head: "Longer than planned", say: "The plan is enough on its own. Save the extra for the big days.", kept };
     return pace ? { head: "On target", say: r.h && ran.hr > r.h + 5 ? `Right pace, but your heart was working harder than an easy run needs. Aim for under ${Math.round(r.h)} bpm and slow down if it climbs.` : r.t === "longrun" ? "Slow and steady, just as planned." : "Nice and easy, just as planned.", kept } : null;
+  }
+
+  // ---- every workout together ----
+  /** How one finished workout went: a list of "ok", "fast" (too hard) and "slow", one for each rep, or one for the run. */
+  function marks(x) {
+    if (isReps(x.t)) return (x.r || []).map(([sec, hr]) => { const k = repIs(sec, x.p); return k === "ok" && x.z && hr > x.z + 3 ? "hot" : k; });
+    if (x.t !== "easy" && x.t !== "longrun") return [];
+    const sec = x.mi > 0 && x.min > 0 ? x.min * 60 / x.mi : 0; if (!sec) return [];
+    // Going slower than asked is never a problem on an easy day.
+    return [sec < x.p[0] - EASY_GRACE ? "fast" : x.h && x.hr > x.h + 5 ? "hot" : "ok"];
+  }
+  /** Where she runs too hard and where she shines. list: finished workouts, oldest first. */
+  function report(list) {
+    const kinds = ["easy", "longrun", "short", "medium", "long"].map((t) => {
+      const of = list.filter((x) => x.t === t).map((x) => ({ ...x, marks: marks(x) })).filter((x) => x.marks.length), all = of.flatMap((x) => x.marks), n = all.length; if (!n) return null;
+      const share = (k) => all.filter((m) => k.includes(m)).length, hrs = of.flatMap((x) => (isReps(t) ? x.r.map(([, h]) => h) : [x.hr])).filter((h) => h > 0);
+      const secs = of.flatMap((x) => (isReps(t) ? x.r.map(([s]) => s) : [x.min * 60 / x.mi]));
+      return { t, n, days: of.length, ok: share(["ok"]), over: share(["fast", "hot"]), fast: share(["fast"]), hot: share(["hot"]), slow: share(["slow"]), pace: Math.round(secs.reduce((q, s) => q + s, 0) / n), p: of.at(-1).p, hr: hrs.length ? Math.round(hrs.reduce((q, h) => q + h, 0) / hrs.length) : 0 };
+    }).filter(Boolean);
+    // Nothing is called a habit before there are a few to look at.
+    const some = kinds.filter((k) => k.n >= (isReps(k.t) ? 6 : 3)), top = (f, min) => some.filter((k) => f(k) >= min).sort((x, y) => f(y) - f(x))[0] || null;
+    const over = top((k) => k.over / k.n, 0.3), best = top((k) => k.ok / k.n, 0.7), slow = top((k) => k.slow / k.n, 0.4);
+    const sets = list.filter((x) => isReps(x.t) && x.r && x.r.length > 2), drift = sets.length >= 2 ? Math.round(sets.reduce((q, x) => { const k = Math.max(1, Math.floor(x.r.length / 3)), m = (l) => l.reduce((v, [s]) => v + s, 0) / l.length; return q + m(x.r.slice(-k)) - m(x.r.slice(0, k)); }, 0) / sets.length) : null;
+    return { kinds, over, best: best === over ? null : best, slow, drift };
   }
 
   const TAG = "five-bridges-";
@@ -418,6 +489,6 @@
   }
 
   root.Plan = { RACE, BLOCK_WEEKS, BLOCK_START, DIST, FULL_MI, TYPES, PHASES, TAG, ymd, day, add, monday, between, paces, mmss, hmm,
-    paceText, durText, target, findReps, repIs, judge, levelOn, progress, checkin, heart, raceTime, build, tell, miles, bars, lines, icuText, icuEvents, isReps };
+    paceText, durText, target, findReps, findTest, fitOf, fitFromRun, repIs, judge, marks, report, levelOn, progress, checkin, heart, raceTime, build, tell, miles, bars, lines, icuText, icuEvents, isReps };
   if (typeof module !== "undefined") module.exports = root.Plan;
 })(typeof window !== "undefined" ? window : globalThis);
