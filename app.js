@@ -16,7 +16,7 @@
     start: null, ready: false, log: {}, moves: {}, acts: [], hidden: 0, icuKey: "", lastSync: null,
     care: {}, ask: true, asked: "", liftDays: [], capy: "Capy", motion: "auto", doc: {}, joined: false, matched: null,
     res: {}, coin: {}, own: {}, wear: null, told: 0,
-    tune: {}, check: null, fullAt: null, best: {}, hr: null, asked2: "" });
+    tune: {}, check: null, fullAt: null, best: {}, hr: null, asked2: "", cycle: null });
   // Older saves and backups lack the newer fields: fill them in, never drop what is there.
   const fill = (d) => ({ ...blank(), ...d, profile: { ...blank().profile, ...d.profile } });
   let S = blank(), canSave = true;
@@ -29,7 +29,7 @@
   // ---------- one plan on two phones ----------
   // Everything both phones share is a flat list of small entries, each with the time it was last
   // changed. Merging two copies keeps the newer version of every entry, so changes to different
-  // things on different phones all survive. The API key and the animation choice stay on each phone.
+  // things on different phones all survive. The API key, the animation choice and her period dates stay on each phone.
   const GROUPS = ["log", "moves", "care", "res", "coin", "own", "tune"], SINGLES = ["profile", "start", "capy", "ask", "asked", "wear", "check"];
   const mine = (k) => SINGLES.includes(k) || GROUPS.includes(k.split(":")[0]);
   function flat() {
@@ -367,7 +367,7 @@
     return `<div class="wrap">${head(fmt(t, { weekday: "long", month: "long", day: "numeric" }), where(w))}
         ${toning() ? `<div class="msg row apart"><p><b>${S.care[t] === "rest" ? "You are resting." : S.care[t] ? "Today is toned down." : "Your next days are toned down."}</b> ${careEnd()}</p><button type="button" data-act="better">${S.care[t] === "rest" ? "I feel better" : "Back to the full plan"}</button></div>`
         : S.ask && S.asked !== t && !(st && st.done) ? `<div class="msg row apart"><p><b>How do you feel today?</b></p><div class="row"><button type="button" data-act="good">Good</button><button type="button" data-act="unwell">Not great</button></div></div>` : ""}
-        ${unrated() ? coach() : ""}
+        ${unrated() ? coach() : heads()}
         ${tooHard ? `<div class="msg stack"><p><b>Your last two rep days felt too hard.</b> Reps should feel controlled, so let's slow them by 10 seconds a mile.</p><div class="row"><button class="go" type="button" data-act="slow" data-id="${lastReps[1].id}">Slow my reps</button><button type="button" data-act="noslow" data-id="${lastReps[1].id}">Keep them</button></div></div>` : ""}
         <div class="ov">${main}<div class="sidecol">
           ${lift ? `<section class="card"><h2>Then lift</h2>${liftRow(lift)}<p>${esc(lift.why)} ${s ? "Run first, then lift a few hours later if you can." : ""}</p></section>` : ""}
@@ -384,23 +384,44 @@
   function toned(how, span) {
     const t = today(), s = allSessions().find((x) => x.date === t), from = s && status(s).done ? P.add(t, 1) : t, lvl = how === "ill" ? "rest" : "ease";
     const care = Object.fromEntries(Object.entries(S.care).filter(([d]) => d < from));
-    const last = span === "week" ? P.add(P.monday(from), 6) : from;
+    const last = span === "week" ? P.add(P.monday(from), 6) : span === "few" ? P.add(from, 2) : from;
     for (let d = from; d <= last; d = P.add(d, 1)) care[d] = lvl;
     if (lvl === "rest") for (let i = 1; i <= (span === "week" ? 3 : 1); i++) care[P.add(last, i)] = "ease";
     delete care[P.RACE];
     return { care, from, last };
   }
-  function openCare() {
+  const isDay = (d) => /^\d{4}-\d\d-\d\d$/.test(d || "");
+  /** Keeps a first day. A second one within two weeks corrects the first instead of adding to it. */
+  function logStart(d) { const old = ((S.cycle && S.cycle.starts) || []).filter((x) => Math.abs(P.between(x, d)) > 14); S.cycle = { starts: [...old, d].sort().slice(-24) }; write(); }
+  /** A quiet question on Today when her next one is likely. It never names the reason, in case someone is looking. */
+  function heads() {
+    const k = S.cycle && P.cycle(S.cycle.starts, today()); if (!k || !k.soon || S.cycle.quiet === k.next || toning()) return "";
+    return `<div class="msg row apart"><p><b>Want lighter runs for a few days?</b> Only if you feel like it.</p><div class="row"><button type="button" data-act="lighten">Next 3 days</button><button type="button" data-act="started">It started</button><button class="quiet" type="button" data-act="notnow">Not now</button></div></div>`;
+  }
+  function cycleCard() {
+    if (!S.cycle) return `<details><summary>Period</summary><div class="stack"><p>If you like, note when it starts. Around the next one I ask if you want lighter runs. It is off until you turn it on, and it stays on this phone.</p><div><button type="button" data-act="period">Turn it on</button></div></div></details>`;
+    const k = P.cycle(S.cycle.starts, today()), nice = (d) => fmt(d, { month: "long", day: "numeric" });
+    return `<details><summary>Period</summary><div class="stack">${k ? `<p>Last started ${nice(k.last)}.${k.late ? "" : !k.clear ? " The gaps vary too much to guess the next one." : k.to >= today() ? ` Next one likely ${nice(k.from)} to ${nice(k.to)}${k.known ? `, going by your usual ${k.usual} days` : ". That is a rough guess until you log another"}.` : " The next one is later than usual, which can just happen."}</p>${k.late ? `<p class="msg">It has been more than three months. If you did not expect that, talk to a doctor. In runners it can mean you are not eating enough for your training.</p>` : ""}` : ""}
+      <div class="row"><button type="button" data-act="period">Log a start</button><button class="quiet" type="button" data-act="forget">Turn off and delete</button></div>
+      <p class="small dim">Only on this phone. Not in backups, and not on a matched phone. Lighter days do show in the plan, but never why. A guess for planning runs, not for birth control.</p></div></details>`;
+  }
+  function openCare(first) {
     const t = today(), s = allSessions().find((x) => x.date === t), late = s && status(s).done;
     const opt = (n, v, b, sub, on) => `<label><input type="radio" name="${n}" value="${v}" ${on ? "checked" : ""}><span>${b}${sub ? `<small>${sub}</small>` : ""}</span></label>`;
     sheet.innerHTML = `<form class="sheet" id="careform"><div class="row apart"><h2 id="sheet-title">Not feeling well</h2><button class="quiet" type="button" data-close>Close</button></div>
-      <fieldset><legend>What is it?</legend><div class="pick tall">${opt("how", "tired", "Tired or sore", "Runs get short and easy", true)}${opt("how", "cold", "A head cold", "Runs get short and easy")}${opt("how", "ill", "Fever, chest or stomach", "Full rest, then an easy return")}</div></fieldset>
-      <fieldset><legend>For how long?</legend><div class="pick">${opt("span", "day", late ? "Just tomorrow" : "Just today", "", true)}${opt("span", "week", "Rest of the week")}</div></fieldset>
+      <fieldset><legend>What is it?</legend><div class="pick tall">${opt("how", "tired", "Tired or sore", "Runs get short and easy", first !== "period")}${opt("how", "cold", "A head cold", "Runs get short and easy")}${opt("how", "ill", "Fever, chest or stomach", "Full rest, then an easy return")}${opt("how", "period", "Period", "Runs get short and easy, if you want", first === "period")}</div></fieldset>
+      <div class="stack" id="period" hidden><div><label for="pstart">First day</label><input id="pstart" type="date" value="${t}" min="${P.add(t, -60)}" max="${t}"></div>
+        ${S.cycle ? "" : `<label class="check"><input type="checkbox" id="pkeep" ${first === "period" ? "checked" : ""}><span>Remember it on this phone and ask about lighter runs next time</span></label>`}
+        <p class="dim">If you feel fine, running as planned is fine too. Bleeding that is very heavy, pain that stops you, or periods that go missing are worth a doctor's visit.</p></div>
+      <fieldset><legend>For how long?</legend><div class="pick">${opt("span", "day", late ? "Just tomorrow" : "Just today", "", first !== "period")}${opt("span", "few", "3 days", "", first === "period")}${opt("span", "week", "Rest of the week")}</div></fieldset>
       <div class="stack"><h3>What changes</h3><ul class="steps" id="carelist"></ul></div>
       <p class="dim">Pain that changes how you run needs rest and a physio or doctor. Chest pain, trouble breathing or fainting needs a doctor right away.</p>
-      <div class="row"><button class="go">Change my plan</button></div></form>`;
+      <div class="row"><button class="go">Change my plan</button><button type="button" id="onlylog" hidden>Just log it</button></div></form>`;
     const f = $("#careform", sheet), val = (n) => $(`[name=${n}]:checked`, f).value;
+    const keeps = () => val("how") === "period" && (S.cycle || $("#pkeep", f).checked);
+    const note = () => { const d = $("#pstart", f).value; if (keeps() && isDay(d) && d <= t) logStart(d); };
     const preview = () => {
+      $("#period", f).hidden = val("how") !== "period"; $("#onlylog", f).hidden = !keeps();
       const { care, from } = toned(val("how"), val("span")), before = P.build(S.profile, S.start, S.moves, {}, S.tune), after = P.build(S.profile, S.start, S.moves, care, S.tune);
       const rows = before.flatMap((w) => [...w.sessions, ...w.lifts]).filter((x) => x.date >= from && care[x.date] && x.type !== "race").sort((q, z) => (q.date < z.date ? -1 : 1)).map((x) => {
         const now = after.flatMap((w) => [...w.sessions, ...w.lifts]).find((q) => q.id === x.id), nm = x.type === "lift" ? "lifting" : x.title;
@@ -409,7 +430,8 @@
       $("#carelist", f).innerHTML = rows.join("") || `<li><b>Nothing</b><span>That day is already a rest day.</span></li>`;
     };
     f.onchange = preview; preview();
-    f.onsubmit = (e) => { e.preventDefault(); S.care = toned(val("how"), val("span")).care; S.asked = t; save(); rebuild(); shut(); draw(); toast(`Your plan is toned down.${S.icuKey ? " Send it to your watch again to update it." : ""}`); };
+    $("#onlylog", f).onclick = () => { note(); shut(); draw(); toast("Noted, on this phone only. Your plan stays the same."); };
+    f.onsubmit = (e) => { e.preventDefault(); note(); S.care = toned(val("how"), val("span")).care; S.asked = t; save(); rebuild(); shut(); draw(); toast(`Your plan is toned down.${S.icuKey ? " Send it to your watch again to update it." : ""}`); };
     show();
   }
 
@@ -471,9 +493,10 @@
     };
     return `<div class="wrap">${head("Sessions", "Six kinds of run and two kinds of lifting. This way of training is called Norwegian singles.")}
       <section class="card tint"><h2>Finish every rep day able to do two more</h2><p>That is the whole idea: one run a day, up to two days a week of reps at a pace you control, and everything else easy. If you are racing the reps, slow down.</p></section>
+      ${allLifts().some((x) => x.date === t) ? liftCard(t) : ""}
       <section class="tells guide"><div class="talk"><p><b>Tap a workout below and I will explain it</b>What it trains, why it is on that day, and my tip for running it.</p></div><div class="who">${dressed("stand", 5)}</div></section>
       <div class="kinds">${["easy", "longrun", "short", "medium", "long", "race"].concat(allSessions().some((x) => x.type === "test") ? "test" : []).map(kind).join("")}</div>
-      ${liftCard(t)}
+      ${allLifts().some((x) => x.date === t) ? "" : liftCard(t)}
       <section class="card"><h2>When life gets in the way</h2><ul class="steps">
         <li><b>Missed one</b><span>Skip it and carry on. Never squeeze two workouts into one day to catch up.</span></li>
         <li><b>Bad day</b><span>Open the workout and move it, or do the time as an easy run.</span></li>
@@ -481,10 +504,22 @@
         <li><b>Sick or sore</b><span>Tell the app and it tones your plan down. Pain that changes how you run needs a doctor or physio.</span></li></ul><div><button type="button" data-act="unwell">Not feeling well</button></div></section></div>`;
   }
 
+  const lbs = (x, i) => { const l = S.log[x.id], v = l && l.w && l.w[i]; return v > 0 ? +v : 0; };
+  /** The weight she used for this move the last time she did this session. */
+  const lastLbs = (x, i) => { const was = allLifts().filter((q) => q.n === x.n && q.date < x.date && lbs(q, i)).at(-1); return was ? lbs(was, i) : 0; };
+  /** One gym session: warm-up, then each move with sets, rest, a form cue and a swap. log: with boxes for her weights. */
+  function gym(x, log) {
+    const rest = (s) => (s % 60 ? (s > 60 ? `${Math.floor(s / 60)} min ${s % 60} sec` : `${s} sec`) : `${s / 60} min`);
+    return `<div class="gym"><div class="stack tight"><h4>Warm up</h4><p>${x.warm.map(esc).join(". ")}.</p></div><div class="stack tight"><h4>How heavy</h4><p>${esc(x.load)}</p></div>
+      <ol>${x.moves.map(([m, q], i) => { const g = x.gym[i], was = lastLbs(x, i); return `<li><div class="row apart"><b>${esc(m)}</b><b class="num">${esc(q)}</b></div><p>${esc(g.cue)}</p><p class="small dim">Rest ${rest(g.rest)} between sets. Taken or too hard? ${esc(g.swap)}.</p>${log && !g.timed ? `<label class="lbs"><span class="small">Weight${was ? `, last time ${was} lb` : ""}</span><input name="w${i}" inputmode="decimal" autocomplete="off" placeholder="${was || "lb"}" value="${lbs(x, i) || ""}" aria-label="Weight for ${esc(m)} in pounds"></label>` : ""}</li>`; }).join("")}</ol></div>`;
+  }
   function liftCard(t) {
     const all = allLifts(), two = [0, 1].map((n) => all.find((x) => x.n === n && x.date >= t && !x.light) || all.find((x) => x.n === n)).filter(Boolean);
-    return two.length ? `<section class="card"><h2>Lifting</h2><p>It goes on rep days, after the run, so your easy days stay easy. If you already have lifts you like, do those and mark them done.</p>
-      <div class="two">${two.map((x) => `<div class="stack"><h3>${esc(x.title)}</h3><ul class="steps wide">${x.moves.map(([m, q]) => `<li><span>${m}</span><b>${q}</b></li>`).join("")}</ul></div>`).join("")}</div><p class="dim">${P.TYPES.lift.feel}</p></section>` : "";
+    // Today's or the next one comes first, open; the other waits underneath.
+    two.sort((x, y) => (x.date < t) - (y.date < t) || (x.date < y.date ? -1 : 1));
+    return two.length ? `<section class="card" id="gym"><h2>At the gym</h2><p>Two short sessions a week that make you a stronger runner. They go on rep days, after the run, so your easy days stay easy.</p>
+      <div class="two">${two.map((x) => `<div class="stack gymday"><div class="stack tight"><h3>${esc(x.title)}</h3><p class="dim">${x.date === t ? "Today" : x.date > t ? `${fmt(x.date, { weekday: "long" })}, ${md(x.date)}` : "Example"}. ${esc(x.goal)}, about ${x.min} min.</p></div>${gym(x)}<div><button type="button" data-open="${x.id}">${x.date === t && !lifted(x) ? "Start this lift" : "Open"}</button></div></div>`).join("")}</div>
+      <p class="dim">New to a move? Ask the gym staff to check your form, and start lighter than you think. Skip anything that hurts.</p></section>` : "";
   }
 
   // ---------- how her workouts are going ----------
@@ -575,9 +610,9 @@
     const free = [...Array(7)].map((_, i) => P.add(w.monday, i)).filter((d) => d >= S.start), hard = (d) => w.sessions.some((s) => s.date === P.add(d, 1) && s.type === "longrun");
     sheet.innerHTML = `<div class="sheet"><div class="row apart"><p class="dim">${fmt(x.date, { weekday: "long", month: "long", day: "numeric" })}</p><button class="quiet" type="button" data-close>Close</button></div>
       <div class="stack"><h2 id="sheet-title" class="big">${esc(x.title)}</h2><p class="dim">Lifting. About ${x.min} min${x.light ? ", light" : ""}.</p></div>
-      ${tells(x)}<ul class="steps wide">${x.moves.map(([m, q]) => `<li><span>${m}</span><b>${q}</b></li>`).join("")}</ul>
-      <p><b>How it should feel:</b> ${P.TYPES.lift.feel} Your own lifts are fine too.</p>
-      ${x.date <= today() ? `<div class="row">${!done ? `<button class="go" type="button" data-act="liftdone" data-id="${id}">Mark it done</button>` : mine ? `<button type="button" data-act="undo" data-id="${id}">Not done after all</button>` : `<p class="msg">Done. From intervals.icu.</p>`}</div>` : ""}
+      ${tells(x)}<div class="stack tight"><h3>${esc(x.goal)}</h3></div>${gym(x, x.date <= today())}
+      <p><b>When to add weight:</b> ${x.light ? "Not today. Keep it light." : x.stage === "learn" ? "Once every set feels easy and clean, add 5 pounds next time." : "If every set left you with more reps than planned, add 5 pounds next time. If not, keep it the same."} Your own lifts are fine too.</p>
+      ${x.date <= today() ? `<div class="row">${!done ? `<button class="go" type="button" data-act="liftdone" data-id="${id}">Mark it done</button>` : mine ? `<button type="button" data-act="lbs" data-id="${id}">Save weights</button><button type="button" data-act="undo" data-id="${id}">Not done after all</button>` : `<button type="button" data-act="lbs" data-id="${id}">Save weights</button><p class="msg">Done. From intervals.icu.</p>`}</div>` : ""}
       ${done ? "" : `<div><label for="move">Move to another day this week</label><select id="move">${free.map((d) => `<option value="${d}" ${d === x.date ? "selected" : ""} ${S.care[d] === "rest" || w.lifts.some((q) => q !== x && q.date === d) ? "disabled" : ""}>${fmt(d, { weekday: "long" })}${hard(d) ? " (day before your long run)" : ""}</option>`).join("")}</select></div>`}</div>`;
     const m = $("#move", sheet);
     if (m) m.onchange = () => { if (id === "lift-" + m.value) delete S.moves[id]; else S.moves[id] = m.value; save(); rebuild(); shut(); draw(); toast(`Moved to ${fmt(m.value, { weekday: "long" })}.`); };
@@ -593,6 +628,9 @@
       <div class="row"><button class="go" type="button" data-act="toshop">Visit the shop</button><button type="button" data-close>Done</button></div></div>`;
     show(); party($(".sheet", sheet));
   }
+
+  /** Reads the weights typed into an open lift. Empty or odd entries are left out. */
+  function putLbs(id) { const w = {}; for (const e of $$(".gym input", sheet)) { const v = parseFloat(e.value.replace(",", ".")); if (v > 0 && v < 1000) w[e.name.slice(1)] = Math.round(v * 10) / 10; } S.log[id] = { ...S.log[id] }; if (Object.keys(w).length) S.log[id].w = w; else delete S.log[id].w; }
 
   // ---------- the coach: check-in, how it felt, faster paces ----------
   /** She said how a run felt. Changes the next rep days if it should, and says what happens next. */
@@ -1057,7 +1095,7 @@
   function settings() {
     return `<div class="wrap">${head("Settings")}
       <section class="card"><h2>Not feeling well?</h2>${toning() ? `<p>Your plan is toned down. ${careEnd()}</p><div><button type="button" data-act="better">${S.care[today()] === "rest" ? "I feel better" : "Back to the full plan"}</button></div>` : `<p>Tone down today or the rest of this week. Your plan picks up again by itself.</p><div><button type="button" data-act="unwell">Tone it down</button></div>`}
-        <label class="check"><input type="checkbox" id="ask" ${S.ask ? "checked" : ""}><span>Ask how I feel each day I open the app</span></label></section><div class="two">
+        <label class="check"><input type="checkbox" id="ask" ${S.ask ? "checked" : ""}><span>Ask how I feel each day I open the app</span></label>${cycleCard()}</section><div class="two">
       <form class="form card" id="runner" novalidate><h2>Your running</h2><p class="dim">Update your race time whenever you race. The paces change with it.</p>${runnerForm(S.profile)}
         ${S.profile.repAdj ? `<div class="msg row apart"><span>Reps are slowed by ${S.profile.repAdj} seconds a mile.</span><button type="button" data-act="resetadj">Undo</button></div>` : ""}
         <div class="row"><button class="go">Save</button><button type="button" data-act="check">Check my paces</button></div></form>
@@ -1069,7 +1107,7 @@
 
   // ---------- backup ----------
   async function backup() {
-    const name = `kontra-${today()}.json`, file = new File([JSON.stringify({ ...S, icuKey: "", doc: {}, joined: false, matched: null })], name, { type: "application/json" });
+    const name = `kontra-${today()}.json`, file = new File([JSON.stringify({ ...S, icuKey: "", cycle: null, doc: {}, joined: false, matched: null })], name, { type: "application/json" });
     if (navigator.canShare && navigator.canShare({ files: [file] })) { try { await navigator.share({ files: [file] }); return; } catch (e) { if (e.name === "AbortError") return; } }
     const a = document.createElement("a"); a.href = URL.createObjectURL(file); a.download = name; a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 5000);
   }
@@ -1080,7 +1118,7 @@
         const d = JSON.parse(await i.files[0].text()), p = d.profile;
         if (d.v !== 1 || !/^\d{4}-\d\d-\d\d$/.test(d.start) || !P.DIST[p.raceDist] || !(p.raceSec > 0) || !["low", "mid", "high"].includes(p.level)) throw 0;
         if (S.ready && !confirm(S.joined ? "Replace everything on both phones with this backup?" : "Replace everything in the app with this backup?")) return;
-        S = { ...fill(d), icuKey: S.icuKey, ready: true, doc: S.doc, joined: S.joined, matched: S.matched }; save(); rebuild(); go("home"); toast("Backup restored");
+        S = { ...fill(d), icuKey: S.icuKey, cycle: S.cycle, ready: true, doc: S.doc, joined: S.joined, matched: S.matched }; save(); rebuild(); go("home"); toast("Backup restored");
       } catch { toast("That file is not a Kontra backup."); }
     };
     i.click();
@@ -1137,14 +1175,18 @@
       b.classList.remove("petted"); void b.offsetWidth; b.classList.add("petted");
     },
     motion(b) { S.motion = b.dataset.v; save(); seen.delete("home"); draw(); enter(); },
-    good() { S.asked = today(); save(); draw(); }, unwell() { openCare(); },
+    lbs(b) { putLbs(b.dataset.id); save(); shut(); draw(); toast("Weights saved."); },
+    good() { S.asked = today(); save(); draw(); }, unwell() { openCare(); }, period() { openCare("period"); },
+    lighten() { const k = P.cycle(S.cycle.starts, today()); S.cycle.quiet = k.next; S.care = toned("period", "few").care; save(); rebuild(); draw(); toast(`Three lighter days.${S.icuKey ? " Send your workouts to your watch again to update them." : ""}`); },
+    started() { openCare("period"); }, notnow() { const k = P.cycle(S.cycle.starts, today()); S.cycle.quiet = k.next; write(); draw(); },
+    forget() { if (!confirm("Turn this off and delete the dates on this phone?")) return; S.cycle = null; write(); draw(); toast("Deleted from this phone."); },
     // From full rest she comes back through one easy day; from an easy day, straight to the plan.
     better() {
       const t = today(), rest = S.care[t] === "rest";
       S.care = Object.fromEntries(Object.entries(S.care).filter(([d]) => d < t)); if (rest) S.care[t] = "ease";
       S.asked = t; save(); rebuild(); draw(); toast(rest ? "Good. Today is easy, then the full plan is back." : "The full plan is back.");
     },
-    liftdone(b) { talk = 0; S.log[b.dataset.id] = { done: true }; save(); const got = settle(); draw(); hooray(allLifts().find((x) => x.id === b.dataset.id), got); },
+    liftdone(b) { talk = 0; putLbs(b.dataset.id); S.log[b.dataset.id].done = true; save(); const got = settle(); draw(); hooray(allLifts().find((x) => x.id === b.dataset.id), got); },
     connect() { go("settings"); $("#keyform")?.scrollIntoView(); },
     sync(b) { run(async () => { const n = await pull(); await match().catch(() => {}); return n; }, b, (n) => oops ? "Your runs are up to date, but the phones could not match just now." : `Up to date. ${plural(n, "run")} found.`); },
     push(b) { run(push, b, (n) => (n ? `${plural(n, "workout")} sent to intervals.icu.` : "Nothing left to send in the next 7 days.")); },

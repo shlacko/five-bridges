@@ -274,3 +274,8 @@ details summary{cursor:pointer;min-height:44px;display:flex;align-items:center;f
 .repgrid .small .dim{margin-left:6px}
 /* race and test days sit on a white card */
 .neon[style*="--race"] .tells .talk,.neon[style*="--race"] .tells .talk::after{background:#e9e8ec}.neon .bars i[style*="--race"]{background:#111!important}
+#period[hidden],#onlylog[hidden]{display:none}input[type=date]{color-scheme:dark;min-height:48px;width:100%}
+/* at the gym */
+.tight{gap:4px!important}.gym{display:grid;gap:16px}.gym h4{margin:0;font-size:15px;font-weight:600}.gym p{margin:0;max-width:60ch}.gym ol{list-style:none;margin:0;padding:0;display:grid}.gym li{display:grid;gap:6px;padding:14px 0;border-top:1px solid var(--line)}.gym li .row{flex-wrap:nowrap;align-items:baseline}.gym li .num{white-space:nowrap;font-size:18px}
+.lbs{display:flex;align-items:center;justify-content:space-between;gap:12px;margin:0;font-weight:400}.lbs input{width:96px;text-align:right}.gymday{align-content:start}
+@media(max-width:520px){.sheet>.stack:has(+.tells){padding-right:112px}}

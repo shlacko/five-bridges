@@ -119,7 +119,7 @@
     medium: { label: "Medium reps", feel: "Steady and strong. You are never fighting to hold on." },
     long:   { label: "Long reps",   feel: "Comfortably hard. Almost relaxed for the first half." },
     longrun:{ label: "Long run",    feel: "Slow enough to chat. Finish tired, not wrecked." },
-    lift:   { label: "Lifting",     feel: "Stop every set with two or three good reps left." },
+    lift:   { label: "Lifting",     feel: "Always finish a set knowing you had a few good reps left." },
     test:   { label: "Test day",    feel: "Hard but even. The first mile feels almost too easy, the last one takes all you have." },
     race:   { label: "Race day",    feel: "Hold back until mile 20, then use what is left." },
     rest:   { label: "Rest",        feel: "" },
@@ -151,22 +151,39 @@
   }
 
   // ---- lifting: twice a week, after the rep runs, so easy days stay easy ----
+  // Each move: name, reps by stage [learn, build, keep] (or seconds), rest in seconds, form cue, what to do if it is taken.
   const LIFTS = [
-    { name: "Legs and core", moves: [["Squat or leg press", 6], ["Romanian deadlift", 8], ["Calf raise", 12], ["Side plank, each side", "30 sec"]] },
-    { name: "Single leg and upper body", moves: [["Split squat, each leg", 8], ["Hip thrust", 8], ["Row", 8], ["Push-up or press", 8]] },
+    { name: "Legs and core", warm: ["5 minutes easy on the bike, or straight from your run", "10 bodyweight squats and 10 slow leg swings each side"], moves: [
+      ["Squat or leg press", [10, 6, 5], 120, "Sit down between your hips, knees over your toes, whole foot on the floor.", "Goblet squat with a dumbbell"],
+      ["Romanian deadlift", [10, 8, 6], 120, "Push your hips back with a flat back until your hamstrings stretch, then stand tall.", "Hamstring curl machine"],
+      ["Standing calf raise", [12, 12, 10], 60, "Pause for a second at the top and lower slowly.", "One leg at a time on a step"],
+      ["Side plank, each side", ["20 sec", "30 sec", "30 sec"], 45, "Straight line from head to feet, hips high.", "Knees down if your hips drop"]] },
+    { name: "Single leg and upper body", warm: ["5 minutes easy on the bike, or straight from your run", "8 bodyweight lunges each side and 10 glute bridges"], moves: [
+      ["Split squat, each leg", [8, 8, 6], 90, "Most of your weight on the front heel, body tall.", "Step-up onto a box"],
+      ["Hip thrust", [10, 8, 6], 90, "Chin tucked, squeeze at the top, no arch in your lower back.", "Glute bridge with a dumbbell"],
+      ["Row", [10, 8, 8], 75, "Pull your elbow to your hip, shoulders down.", "Seated cable row or lat pulldown"],
+      ["Push-up or press", [8, 8, 8], 75, "Ribs down, move slowly on the way down.", "Hands on a bench, or the chest press machine"]] },
   ];
-  function lift(i, date, light) {
-    const sets = light ? 2 : 3;
-    return { type: "lift", id: "lift-" + date, date, n: i, light, title: LIFTS[i].name, min: light ? 25 : 40,
-      moves: LIFTS[i].moves.map(([a, b]) => [a, `${sets} × ${b}`]) };
+  // How the gym work changes: learn the moves, build strength while running is small, then only keep it.
+  const STAGES = {
+    learn: { k: 0, sets: 3, min: 40, name: "Learn the moves", load: "Light. You could do 4 more good reps when you stop." },
+    build: { k: 1, sets: 3, min: 45, name: "Build strength", load: "Heavy enough that you could do 2 or 3 more good reps when you stop." },
+    keep: { k: 2, sets: 3, min: 40, name: "Keep your strength", load: "Heavy but clean. Always stop with 3 good reps left, so your legs stay fresh to run." },
+    light: { k: 0, sets: 2, min: 25, name: "Light day", load: "About half your usual weight. You should leave feeling better than you came." },
+  };
+  function lift(i, date, light, stage) {
+    const L = LIFTS[i], at = STAGES[light ? "light" : stage] || STAGES.learn, reps = (m) => (light && typeof m[1][0] === "number" ? 8 : m[1][at.k]);
+    return { type: "lift", id: "lift-" + date, date, n: i, light, stage, title: L.name, min: at.min, load: at.load, goal: at.name, warm: L.warm,
+      moves: L.moves.map((m) => [m[0], `${at.sets} × ${reps(m)}`]), gym: L.moves.map((m) => ({ rest: m[2], cue: m[3], swap: m[4], timed: typeof m[1][0] !== "number" })) };
   }
   function lifts(w, mon, profile, start) {
     const want = profile.lifts ?? 2;
     if (!want || w.race) return [];
     const shift = profile.longDay === "sat" ? -1 : 0;
     // Less lifting as the race gets close: lighter from week 16, once in week 17.
+    const weeksIn = Math.round(between(monday(start), mon) / 7), stage = weeksIn < 4 ? "learn" : w.kind === "base" ? "build" : "keep";
     const many = w.kind === "block" && w.n === 17 ? 1 : want, light = !!w.down || (w.kind === "block" && w.n >= 16);
-    return [1, 3].slice(0, many).map((d, i) => lift(i, add(mon, d + shift), light)).filter((x) => x.date >= start);
+    return [1, 3].slice(0, many).map((d, i) => lift(i, add(mon, d + shift), light, stage)).filter((x) => x.date >= start);
   }
 
   // ---- a day toned down because she does not feel well ----
@@ -238,14 +255,15 @@
     return "The closest reps to marathon effort. They teach you to stay steady.";
   }
   const liftWhy = (x) => (x.eased ? "Lighter, because you are not feeling your best." : x.light ? "Lighter this week, to keep your strength without tired legs."
-    : x.n ? "Running is one leg at a time, so this trains one leg at a time." : "Strong legs hold their form when you get tired.");
+    : (x.n ? "Running is one leg at a time, so this trains one leg at a time." : "Strong legs hold their form when you get tired.")
+      + ({ learn: " These first weeks are for learning the moves with light weight.", build: " We build strength now, while the running is still small.", keep: " The running is big now, so we only keep the strength you built." }[x.stage] || ""));
 
   /** The same workout in plain words: what it trains, why it sits on this day, and how to run it.
       c is { before, after, last }: the sessions either side, and the last finished-by-date one of its type. */
   function tell(s, w, c) {
     const { before, after, last } = c || {}, taper = w.kind === "block" && w.n >= 16, set = s.steps && s.steps.find((x) => x.k === "set"), hardNext = after && (after.type === "longrun" || isReps(after.type));
     if (s.type === "lift") return { work: s.n ? "One leg at a time, plus your upper body. Every running step is a one-leg hop, so this keeps your hips level and your stride even." : "Your squat, your hamstrings, your calves and your core. They hold you upright when a run gets long.",
-      why: s.why + (c && c.reps ? " It shares the day with your reps, so your easy days stay easy." : ""), tip: "Run first if you can, then lift a few hours later. Stop each set with two or three good reps left." };
+      why: s.why + (c && c.reps ? " It shares the day with your reps, so your easy days stay easy." : ""), tip: "Run first if you can, then lift later the same day. Always finish a set knowing you had more in you." };
     if (s.type === "race") return { work: "Everything. Your long runs, your reps, your patience.", why: s.why, tip: "Start slower than feels right. The first bridge climbs for a mile, so let people pass you." };
     if (s.type === "test") return { work: "Nothing new today. We are measuring: 5 kilometers, or 3.1 miles, as fast as you can hold evenly. It tells us your real paces and your real heart rate limits.",
       why: `${s.why} This is an easier week, so your legs are fresh.`, tip: "Pick a flat route. Hold back in the first mile, then build. If you feel ill or something hurts, move it or do easy running instead. The test can wait." };
@@ -304,7 +322,7 @@
       w.sessions = w.sessions.map((s) => { const k = isReps(s.type) && !w.race ? levelOn(tune, s.date) : 0; return k ? tuned(s, w, k) : s; });
       w.off = w.sessions.filter((s) => !mild(s) && care[s.date] === "rest");
       w.sessions = w.sessions.filter((s) => !w.off.includes(s)).map((s) => (mild(s) ? s : ease(s)));
-      w.lifts = w.lifts.filter((x) => care[x.date] !== "rest").map((x) => (care[x.date] ? { ...lift(x.n, x.date, true), id: x.id, eased: true } : x));
+      w.lifts = w.lifts.filter((x) => care[x.date] !== "rest").map((x) => (care[x.date] ? { ...lift(x.n, x.date, true, x.stage), id: x.id, eased: true } : x));
       for (const list of [w.sessions, w.lifts]) list.sort((a, b) => (a.date < b.date ? -1 : 1));
       w.minutes = w.sessions.reduce((t, s) => t + s.min, 0);
       w.work = w.sessions.reduce((t, s) => t + s.work, 0);
@@ -456,6 +474,17 @@
     return pace ? { head: "On target", say: r.h && ran.hr > r.h + 5 ? `Right pace, but your heart was working harder than an easy run needs. Aim for under ${Math.round(r.h)} bpm and slow down if it climbs.` : r.t === "longrun" ? "Slow and steady, just as planned." : "Nice and easy, just as planned.", kept } : null;
   }
 
+  // ---- her period, if she chooses to keep track ----
+  /** From the first days she logged: the usual gap, when the next one is likely, and how sure that is.
+      A guess for planning lighter runs, nothing more. */
+  function cycle(starts, t) {
+    const s = [...new Set(starts || [])].filter((d) => /^\d{4}-\d\d-\d\d$/.test(d) && d <= t).sort(), last = s.at(-1); if (!last) return null;
+    const gaps = s.slice(1).map((d, i) => between(s[i], d)).filter((g) => g >= 18 && g <= 50).slice(-6), since = between(last, t);
+    const usual = gaps.length ? Math.round(middle(gaps)) : 28, wide = gaps.length < 2 ? 3 : Math.max(2, Math.ceil((Math.max(...gaps) - Math.min(...gaps)) / 2));
+    const next = add(last, usual), from = add(next, -Math.min(wide, 4)), to = add(next, Math.min(wide, 4)), clear = wide <= 5;
+    return { last, since, usual, known: gaps.length > 0, clear, next, from, to, soon: clear && t >= add(from, -1) && t <= to, late: since > 90 };
+  }
+
   // ---- every workout together ----
   /** How one finished workout went: a list of "ok", "fast" (too hard) and "slow", one for each rep, or one for the run. */
   function marks(x) {
@@ -489,6 +518,6 @@
   }
 
   root.Plan = { RACE, BLOCK_WEEKS, BLOCK_START, DIST, FULL_MI, TYPES, PHASES, TAG, ymd, day, add, monday, between, paces, mmss, hmm,
-    paceText, durText, target, findReps, findTest, fitOf, fitFromRun, repIs, judge, marks, report, levelOn, progress, checkin, heart, raceTime, build, tell, miles, bars, lines, icuText, icuEvents, isReps };
+    paceText, durText, target, findReps, findTest, fitOf, fitFromRun, repIs, judge, marks, report, cycle, levelOn, progress, checkin, heart, raceTime, build, tell, miles, bars, lines, icuText, icuEvents, isReps };
   if (typeof module !== "undefined") module.exports = root.Plan;
 })(typeof window !== "undefined" ? window : globalThis);
