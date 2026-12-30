@@ -234,6 +234,31 @@
   const liftWhy = (x) => (x.eased ? "Lighter, because you are not feeling your best." : x.light ? "Lighter this week, to keep your strength without tired legs."
     : x.n ? "Running is one leg at a time, so this trains one leg at a time." : "Strong legs hold their form when you get tired.");
 
+  /** The same workout in plain words: what it trains, why it sits on this day, and how to run it.
+      c is { before, after, last }: the sessions either side, and the last finished-by-date one of its type. */
+  function tell(s, w, c) {
+    const { before, after, last } = c || {}, taper = w.kind === "block" && w.n >= 16, set = s.steps && s.steps.find((x) => x.k === "set"), hardNext = after && (after.type === "longrun" || isReps(after.type));
+    if (s.type === "lift") return { work: s.n ? "One leg at a time, plus your upper body. Every running step is a one-leg hop, so this keeps your hips level and your stride even." : "Your squat, your hamstrings, your calves and your core. They hold you upright when a run gets long.",
+      why: s.why + (c && c.reps ? " It shares the day with your reps, so your easy days stay easy." : ""), tip: "Run first if you can, then lift a few hours later. Stop each set with two or three good reps left." };
+    if (s.type === "race") return { work: "Everything. Your long runs, your reps, your patience.", why: s.why, tip: "Start slower than feels right. The first bridge climbs for a mile, so let people pass you." };
+    if (s.type === "easy") return { work: `Your endurance. ${s.min} easy minutes help your heart move more blood with each beat and teach your legs to burn fuel slowly.`,
+      why: s.why, tip: "If you can't tell me a whole story, slow down. Walking up a hill counts." };
+    if (s.type === "longrun") return { work: s.racePart ? `Endurance first, then ${s.racePart} minutes at race pace, so your legs learn that speed when they are already tired.` : `Staying power. ${durText(s.min)} on your feet toughens your legs and teaches your body to make its fuel last.`,
+      why: s.why + (last && !s.eased && s.min > last.min ? ` It is ${Math.round(s.min - last.min)} minutes longer than your last one.` : ""),
+      tip: s.racePart ? "Keep the easy part truly easy. The race pace part should feel smooth, not brave." : "Start slower than you want to. The last mile should feel like the first." };
+    const { n, min } = set, all = n * min;
+    const work = s.type === "short" ? `Your cruising speed: running quickly while still in control. ${n} pieces of ${min} minutes give you ${all} minutes of it without one long, tiring effort.`
+      : s.type === "medium" ? `Holding a strong pace. ${min} minutes is long enough that you have to settle in and breathe, and you do it ${n} times for ${all} minutes in all.`
+      : `Staying steady when it is comfortably hard. ${n} pieces of ${min} minutes, ${all} in all, at the rep pace closest to your marathon.`;
+    const was = last && last.steps.find((x) => x.k === "set"), more = was && !s.tuned ? all - was.n * was.min : 0;
+    const because = s.tuned || taper ? s.why : w.down ? "This is an easier week, so it is shorter on purpose. This is when the training sinks in."
+      : w.kind === "base" ? "These early weeks get your legs used to controlled running, so the big weeks from July feel familiar."
+      : s.type === "short" ? "It is a little faster than race pace, so race pace feels calmer." : s.type === "medium" ? "A marathon is one long steady effort, and this is how you get used to holding on." : "It is as close as reps get to race day, with short breaks to keep it safe.";
+    return { work, why: [because, more > 0 && more <= 6 ? `It is ${more} minutes more than your last ${TYPES[s.type].label.toLowerCase()}, so you build a little at a time.` : "",
+      hardNext ? "" : !before || before.type === "easy" ? "The day before is gentle and so is the day after, so you can run it well and recover." : ""].filter(Boolean).join(" "),
+      tip: `Jog or walk the ${set.rest === 1 ? "minute" : set.rest + " minutes"} between them. Your last one should be as fast as your first, so begin a touch slow.` };
+  }
+
   /** The seven days of a week, before she moves anything. */
   function week(mon, profile, start) {
     const w = weekSpec(mon, profile, start);
@@ -393,6 +418,6 @@
   }
 
   root.Plan = { RACE, BLOCK_WEEKS, BLOCK_START, DIST, FULL_MI, TYPES, PHASES, TAG, ymd, day, add, monday, between, paces, mmss, hmm,
-    paceText, durText, target, findReps, repIs, judge, levelOn, progress, checkin, heart, raceTime, build, miles, bars, lines, icuText, icuEvents, isReps };
+    paceText, durText, target, findReps, repIs, judge, levelOn, progress, checkin, heart, raceTime, build, tell, miles, bars, lines, icuText, icuEvents, isReps };
   if (typeof module !== "undefined") module.exports = root.Plan;
 })(typeof window !== "undefined" ? window : globalThis);

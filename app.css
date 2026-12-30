@@ -155,9 +155,9 @@ dialog{border:1px solid var(--line);padding:0;color:var(--ink);background:#2a292
 .say::after{content:"";position:absolute;right:-9px;bottom:20px;width:20px;height:20px;background:#fff;transform:rotate(45deg) skew(12deg,12deg);border-radius:0 4px 0 0}
 .say p{text-wrap:balance}.mood{display:flex;align-items:center;gap:8px;font-size:14px;font-weight:400;color:#4c4a4d}.mood svg{width:86px;height:16px;flex:none}
 .capy{display:block;width:100%;overflow:visible}.capy path,.capy circle,.capy ellipse{stroke-linecap:round;stroke-linejoin:round}
-.capy .o{fill:none;stroke:#3a1712;stroke-width:22}.capy .f{fill:none;stroke:#c18a5a;stroke-width:14.5}.capy .f.far{stroke:#96603f}
-.capy .paw{fill:#8a5b4c;stroke:#3a1712;stroke-width:3.5}.capy .b{fill:#c18a5a;stroke:#3a1712;stroke-width:4}.capy .b.far{fill:#96603f}
-.capy .l{fill:none;stroke:#3a1712;stroke-width:3.5}.capy .l[fill]{fill:#d9655b}.capy .w{stroke-width:2.5;stroke:#cbb9ad}.capy .t{fill:none;stroke:#9a6841;stroke-width:3}
+.capy .o{fill:none;stroke:#3a1712;stroke-width:22}.capy .f{fill:none;stroke:var(--fur,#c18a5a);stroke-width:14.5}.capy .f.far{stroke:var(--far,#96603f)}
+.capy .paw{fill:var(--paw,#8a5b4c);stroke:#3a1712;stroke-width:3.5}.capy .b{fill:var(--fur,#c18a5a);stroke:#3a1712;stroke-width:4}.capy .b.far{fill:var(--far,#96603f)}
+.capy .l{fill:none;stroke:#3a1712;stroke-width:3.5}.capy .l[fill]{fill:#d9655b}.capy .w{stroke-width:2.5;stroke:#cbb9ad}.capy .t{fill:none;stroke:var(--mark,#9a6841);stroke-width:3}
 .capy .wind path,.capy .steam path{fill:none;stroke:rgb(255 255 255/.6);stroke-width:4}
 .capy .a1{transform:rotate(28deg)}.capy .a2{transform:rotate(8deg)}
 .capy.cheer .a1{transform:rotate(-128deg)}.capy.cheer .a2{transform:rotate(98deg)}
@@ -248,3 +248,15 @@ details summary{cursor:pointer;min-height:44px;display:flex;align-items:center;f
 .paces .new{font-size:13px;font-weight:600;background:#fff;color:#111;border-radius:99px;padding:2px 9px;margin-left:6px}
 .years [aria-pressed=true]{background:#fff;color:#111;font-weight:600}
 .months{display:grid;grid-template-columns:repeat(12,1fr);gap:6px;height:150px}.months div{display:flex;flex-direction:column;justify-content:flex-end;gap:5px;text-align:center;height:100%}.months i{background:#fff;border-radius:6px;flex:0 1 auto}
+/* Capy explains the workout */
+.tells{display:grid;grid-template-columns:minmax(0,1fr) 116px;gap:0 14px;align-items:end}.tells .talk{position:relative;background:#fff;color:#111;border-radius:18px;padding:18px;display:grid;gap:14px;line-height:1.45}
+.tells .talk::after{content:"";position:absolute;right:-9px;bottom:56px;width:20px;height:20px;background:#fff;transform:rotate(45deg) skew(12deg,12deg);border-radius:0 4px 0 0}
+.tells .talk b{display:block;font-weight:600}.tells .talk p{margin:0;max-width:52ch}
+@media(max-width:520px){.tells{grid-template-columns:minmax(0,1fr)}.tells .who{width:104px;justify-self:end;margin:-92px 14px -7px 0;order:-1;pointer-events:none}.tells .talk::after{right:58px;bottom:auto;top:-7px;transform:rotate(-45deg)}}
+.neon .tells{margin-top:4px}
+/* colours, coats and friends */
+.stage.dye .me{left:calc(50% - 44px)}.dyes{position:absolute;right:6px;top:50%;transform:translateY(-50%);display:grid;grid-template-columns:repeat(2,42px);z-index:1}
+.dyes button{width:42px;height:44px;padding:0;background:none!important;display:grid;place-items:center;border-radius:99px}.dyes i{width:26px;height:26px;border-radius:50%;background:var(--d);box-shadow:0 0 0 2px rgb(0 0 0/.35)}.dyes [aria-pressed=true] i{box-shadow:0 0 0 2px #1d1c1e,0 0 0 5px #fff}
+.picks{display:flex;flex-wrap:wrap;gap:8px}.picks [aria-pressed=true]{background:#fff;color:#111;font-weight:600}
+.move .capy .pal{animation:pal 1.7s ease-in-out infinite alternate;transform-origin:0 0}@keyframes pal{from{transform:none}to{transform:translateY(-2.500px) rotate(-3deg)}}
+@media(max-width:860px){.picks{flex-wrap:nowrap;overflow-x:auto;margin-inline:-20px;padding:3px 20px;scrollbar-width:none}.picks button{flex:none}}

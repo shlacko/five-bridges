@@ -164,6 +164,13 @@
   const COIN = '<svg class="coin" viewBox="0 0 20 20" aria-hidden="true"><circle cx="10" cy="10" r="8.600" fill="#ffd84d" stroke="#8a6200" stroke-width="1.800"/><path d="M10 5.500v9M7 10h6" stroke="#8a6200" stroke-width="2" stroke-linecap="round"/></svg>';
   const coins = (n) => `<span class="amt">${COIN}<b class="num">${n}</b><span class="sr"> coins</span></span>`;
   const dressed = (pose, m) => window.Capy(pose, m, S.wear);
+  /** Capy, next to a bubble that explains the workout in his own words. */
+  function tells(s) {
+    const w = weekOf(s.date), near = (n) => allSessions().find((x) => x.date === P.add(s.date, n)), last = allSessions().filter((x) => x.type === s.type && x.date < s.date && !x.eased && !weekOf(x.date).down).at(-1);
+    const t = P.tell(s, w, { before: near(-1), after: near(1), reps: w.sessions.some((x) => x.date === s.date && P.isReps(x.type)), last: weekOf(s.date).down ? null : last }), pose = s.type === "lift" ? "lift" : P.isReps(s.type) ? "reps" : s.type;
+    const when = s.date === today() ? "Why today" : `Why ${fmt(s.date, { weekday: "long" })}`;
+    return `<section class="tells" aria-label="${esc(S.capy)} explains"><div class="talk">${[["What we are working on", t.work], [when, t.why], ["My tip", t.tip]].map(([h, p]) => `<p><b>${h}</b>${esc(p)}</p>`).join("")}</div><div class="who">${dressed(pose, 4)}</div></section>`;
+  }
   const CLOTHES = window.Capy.CLOTHES, ownsMedal = () => allSessions().some((s) => s.type === "race" && status(s).done);
   const owns = (id) => !!S.own[id] || (id === "medal" && ownsMedal());
 
@@ -328,7 +335,7 @@
     const s = w && w.sessions.find((x) => x.date === t), st = s && status(s), off = w && w.off.find((x) => x.date === t), next = allSessions().find((x) => x.date > t);
     const main = s ? `<section class="card neon" style="--c:${own(s)}"><strong class="word">${st.done ? "Done" : CALL[s.type]}</strong>
         <p class="what">${esc(s.title)}</p><p>${esc(s.why)}</p>${bars(s)}${steps(s)}<p><b>How it should feel:</b> ${esc(P.TYPES[s.type].feel)}</p>
-        <div class="row foot"><button class="go" type="button" data-open="${s.id}">${st.done ? "See your run" : "Log this run"}</button></div></section>`
+        <div class="row foot"><button class="go" type="button" data-open="${s.id}">${st.done ? "See your run" : "Log this run"}</button>${st.done ? "" : `<button type="button" data-open="${s.id}">Ask ${esc(S.capy)} why</button>`}</div></section>`
       : `<section class="card"><strong class="word">Rest</strong><p>${off ? "Rest until you feel better. This run is off your plan, and there is no need to make it up." : "No running today. Rest is when your body gets stronger."}</p>
         ${next ? `<h2>Next, ${fmt(next.date, { weekday: "long" })}</h2><p class="what"><i style="background:${own(next)}"></i>${esc(next.title)}</p>${bars(next)}<div class="row foot"><button type="button" data-open="${next.id}">Open workout</button></div>` : ""}</section>`;
     const planned = w ? w.sessions : [], mine = inWeek(runs(), P.monday(t));
@@ -523,7 +530,7 @@
     const free = [...Array(7)].map((_, i) => P.add(w.monday, i)).filter((d) => d >= S.start), hard = (d) => w.sessions.some((s) => s.date === P.add(d, 1) && s.type === "longrun");
     sheet.innerHTML = `<div class="sheet"><div class="row apart"><p class="dim">${fmt(x.date, { weekday: "long", month: "long", day: "numeric" })}</p><button class="quiet" type="button" data-close>Close</button></div>
       <div class="stack"><h2 id="sheet-title" class="big">${esc(x.title)}</h2><p class="dim">Lifting. About ${x.min} min${x.light ? ", light" : ""}.</p></div>
-      <p><b>Why:</b> ${esc(x.why)}</p><ul class="steps wide">${x.moves.map(([m, q]) => `<li><span>${m}</span><b>${q}</b></li>`).join("")}</ul>
+      ${tells(x)}<ul class="steps wide">${x.moves.map(([m, q]) => `<li><span>${m}</span><b>${q}</b></li>`).join("")}</ul>
       <p><b>How it should feel:</b> ${P.TYPES.lift.feel} Your own lifts are fine too.</p>
       ${x.date <= today() ? `<div class="row">${!done ? `<button class="go" type="button" data-act="liftdone" data-id="${id}">Mark it done</button>` : mine ? `<button type="button" data-act="undo" data-id="${id}">Not done after all</button>` : `<p class="msg">Done. From intervals.icu.</p>`}</div>` : ""}
       ${done ? "" : `<div><label for="move">Move to another day this week</label><select id="move">${free.map((d) => `<option value="${d}" ${d === x.date ? "selected" : ""} ${S.care[d] === "rest" || w.lifts.some((q) => q !== x && q.date === d) ? "disabled" : ""}>${fmt(d, { weekday: "long" })}${hard(d) ? " (day before your long run)" : ""}</option>`).join("")}</select></div>`}</div>`;
@@ -660,24 +667,31 @@
     return `<section class="card"><h2>Your best times</h2><ul class="paces">${have.map(([k, n]) => `<li style="--c:var(--ink)"><span>${n}${S.best[k][1] >= S.start ? ` <b class="new">New</b>` : ""}${S.best[k][1] ? `<span class="small dim" style="display:block">${fmt(S.best[k][1], { month: "short", day: "numeric", year: "numeric" })}</span>` : ""}</span><b class="num">${hms(S.best[k][0])}</b></li>`).join("")}</ul><p class="dim small">The fastest you have covered each distance, even inside a longer run.</p></section>`; };
 
   // ---------- his shop ----------
-  let trying = null;
+  let trying = null, dye = {}, kind = "all";
+  const KINDS = [["all", "All"], ["head", "Hats"], ["face", "Glasses"], ["neck", "Neckwear"], ["body", "Tops"], ["feet", "Shoes"], ["fur", "Coats"], ["pal", "Friends"]];
+  /** Words for putting something on and taking it off again. */
+  const PUT = { fur: ["Use it", "Back to brown"], pal: ["Bring along", "Leave at home"] }, put = (x) => PUT[x.slot] || ["Wear it", "Take it off"];
+  const hue = (x) => dye[x.id] || (S.wear && S.wear.tint && S.wear.tint[x.id]) || Object.keys(window.Capy.TINTS).find((k) => window.Capy.TINTS[k] === x.main);
+  /** What he wears once x is on, in the colour she picked for it. */
+  const dress = (x) => ({ ...S.wear, [x.slot]: x.id, tint: { ...(S.wear || {}).tint, ...(dye[x.id] ? { [x.id]: dye[x.id] } : {}) } });
   const placeNow = () => window.Capy.PLACES.filter((p) => p.from <= today()), stagePlace = () => { const open = placeNow(); return open.find((p) => S.wear && p.id === S.wear.place) || open.at(-1); };
   function shopBar() {
     const x = trying && CLOTHES[trying];
     if (!x) return `<p>Tap something to try it on.</p>`;
-    if (owns(x.id)) return S.wear && S.wear[x.slot] === x.id ? `<p><b>${x.name}</b></p><button type="button" data-act="off">Take it off</button>` : `<p><b>${x.name}</b></p><button class="go" type="button" data-act="wear">Wear it</button>`;
+    if (owns(x.id)) return S.wear && S.wear[x.slot] === x.id ? `<p><b>${x.name}</b></p><button type="button" data-act="off">${put(x)[1]}</button>` : `<p><b>${x.name}</b></p><button class="go" type="button" data-act="wear">${put(x)[0]}</button>`;
     if (!x.price) return `<p><b>${x.name}</b> <span class="dim">Yours when you finish New York.</span></p>`;
     const have = purse();
     return have >= x.price ? `<p><b>${x.name}</b></p><button class="go" type="button" data-act="buy">Buy for ${x.price}</button>`
       : `<div class="stack save"><p><b>${x.name}</b> <span class="dim">${x.price - have} more to go</span></p><div class="hist"><span class="bar"><i style="width:${Math.round(have / x.price * 100)}%"></i></span></div></div>`;
   }
   function shop() {
-    const place = stagePlace(), x = trying && CLOTHES[trying], look = { ...S.wear, ...(x ? { [x.slot]: x.id } : {}) };
+    const place = stagePlace(), x = trying && CLOTHES[trying], look = x ? dress(x) : S.wear, mineAny = Object.keys(S.own).length > 1;
     const card = (q) => { const mine = owns(q.id), on = S.wear && S.wear[q.slot] === q.id && mine;
-      return `<button type="button" class="it${mine || q.price ? "" : " lock"}" data-item="${q.id}" aria-pressed="${trying === q.id}">${window.Capy.item(q.id)}<b>${q.name}</b><span>${on ? "Wearing" : mine ? "Yours" : q.price ? coins(q.price) : "Nov 7, 2027"}</span></button>`; };
+      return `<button type="button" class="it${mine || q.price ? "" : " lock"}" data-item="${q.id}" aria-pressed="${trying === q.id}">${window.Capy.item(q.id, { [q.id]: hue(q) })}<b>${q.name}</b><span>${on ? (q.slot === "pal" ? "With him" : "Wearing") : mine ? "Yours" : q.price ? coins(q.price) : "Nov 7, 2027"}</span></button>`; };
     return `<div class="wrap"><div class="row apart">${head(`${esc(S.capy)}'s shop`)}<div class="purse">${coins(purse())}</div></div>
-      <div class="shopping"><div class="booth"><div class="stage">${place.art}<div class="me">${window.Capy("stand", 5, look)}</div></div><div class="msg row apart" id="bar" aria-live="polite">${shopBar()}</div></div>
-      <div class="sidecol"><section class="card"><h2>Outfits</h2><div class="shop">${Object.values(CLOTHES).map(card).join("")}</div></section>
+      <div class="shopping"><div class="booth"><div class="stage${x && x.main ? " dye" : ""}">${place.art}<div class="me">${window.Capy("stand", 5, look)}</div>${x && x.main ? `<div class="dyes" role="group" aria-label="Color">${Object.entries(window.Capy.TINTS).map(([k, v]) => `<button type="button" data-dye="${k}" aria-label="${k[0].toUpperCase() + k.slice(1)}" aria-pressed="${hue(x) === k}"><i style="--d:${v}"></i></button>`).join("")}</div>` : ""}</div><div class="msg row apart" id="bar" aria-live="polite">${shopBar()}</div></div>
+      <div class="sidecol"><section class="card"><div class="row apart"><h2>Outfits</h2>${mineAny ? `<button type="button" data-act="mix">Surprise me</button>` : ""}</div><div class="picks" role="group" aria-label="Show">${KINDS.map(([k, n]) => `<button type="button" data-kind="${k}" aria-pressed="${kind === k}">${n}</button>`).join("")}</div>
+          <p class="dim">Colors are free. Tap a piece to see which ones it comes in.</p><div class="shop">${Object.values(CLOTHES).filter((q) => kind === "all" || q.slot === kind).sort((p, q) => (p.price || 1e4) - (q.price || 1e4)).map(card).join("")}</div></section>
         <section class="card"><h2>Places</h2><p class="dim">These open as race day gets closer.</p><div class="scs">${window.Capy.PLACES.map((p) => { const open = p.from <= today(); return `<button type="button" data-place="${p.id}" aria-pressed="${p === place}" ${open ? "" : "disabled"}>${p.art}<b>${p.name}</b>${open ? "" : `<span class="small dim">${md(p.from)}</span>`}</button>`; }).join("")}</div></section>
         <section class="card"><h2>How coins work</h2><ul class="earn">${[["Finish a planned run", 20], ["Finish a lift", 10], ["Keep an easy or long run easy", 5], ["Hold your pace on most reps", 5], ["Take your planned rest day", 10], ["Rest while you are unwell", 20]].map(([k, n]) => `<li><span>${k}</span>${coins(n)}</li>`).join("")}</ul>
           <p>Extra miles earn nothing. A missed day costs nothing, and what you buy is yours to keep.</p><p class="small dim">The two pace bonuses need a distance, so they work best with intervals.icu connected.</p></section></div></div></div>`;
@@ -716,7 +730,7 @@
     sheet.innerHTML = `<div class="sheet"><div class="row apart"><p class="dim">${fmt(s.date, { weekday: "long", month: "long", day: "numeric" })}</p><button class="quiet" type="button" data-close>Close</button></div>
       <div class="stack"><h2 id="sheet-title" class="big">${esc(s.title)}</h2><p class="dim">${s.type === "race" ? "" : P.TYPES[s.type].label + ". "}${size(s)}.</p></div>
       ${s.tuned && !st.done && s.date >= today() ? `<div class="msg row apart"><p>${esc(s.why)}</p><button type="button" data-act="untune">Back to the plan</button></div>` : ""}
-      ${st.done ? `<div class="result" data-id="${id}" style="--c:${own(s)}">${result(s, st)}</div><details><summary>See the workout</summary><div class="stack">` : ""}<p><b>Why:</b> ${esc(s.why)}</p>
+      ${st.done ? `<div class="result" data-id="${id}" style="--c:${own(s)}">${result(s, st)}</div><details><summary>See the workout</summary><div class="stack">` : ""}${tells(s)}
       ${bars(s)}${steps(s)}
       <p><b>How it should feel:</b> ${esc(P.TYPES[s.type].feel)}${P.isReps(s.type) ? " Stop with two more reps in you." : ""}</p>
       ${s.min >= 90 ? `<p><b>Bring food and water:</b> a gel or chews about every 30 to 40 minutes. Practise with what you will use on race day.</p>` : ""}
@@ -1037,7 +1051,7 @@
       catch (x) { S.icuKey = old; S.joined = was; if (joining) S.start = null; write(); er.textContent = x.message; er.hidden = false; btn.disabled = false; btn.textContent = joining ? "Match phones" : "Connect"; }
     };
   }
-  function go(t) { if (t !== tab) trying = null; tab = t; late = false; draw(); scrollTo(0, 0); enter(); }
+  function go(t) { if (t !== tab) { trying = null; dye = {}; kind = "all"; } tab = t; late = false; draw(); scrollTo(0, 0); enter(); }
   less.addEventListener?.("change", () => { if (!sheet.open && tab !== "settings") draw(); });
   const ACT = {
     next() { step++; draw(); scrollTo(0, 0); }, join() { joining = true; draw(); scrollTo(0, 0); }, back() { if (joining) joining = false; else step--; draw(); scrollTo(0, 0); },
@@ -1080,9 +1094,18 @@
     toshop() { S.told = earned(); write(); shut(); go("shop"); }, nice() { S.told = earned(); write(); draw(); },
     buy() {
       const x = CLOTHES[trying]; if (!x || !x.price || owns(x.id) || purse() < x.price) return;
-      S.own[x.id] = { c: x.price }; S.wear = { ...S.wear, [x.slot]: x.id }; save(); reshop(`[data-item=${x.id}]`); hop(); toast(`${S.capy} loves it.`);
+      S.own[x.id] = { c: x.price }; S.wear = dress(x); save(); reshop(`[data-item=${x.id}]`); hop(); toast(`${S.capy} loves it.`);
     },
-    wear() { const x = CLOTHES[trying]; if (x && owns(x.id)) { S.wear = { ...S.wear, [x.slot]: x.id }; save(); reshop(`[data-item=${x.id}]`); hop(); } },
+    wear() { const x = CLOTHES[trying]; if (x && owns(x.id)) { S.wear = dress(x); save(); reshop(`[data-item=${x.id}]`); hop(); } },
+    mix() {
+      const was = JSON.stringify(S.wear), any = (l) => l[Math.floor(Math.random() * l.length)], tint = { ...(S.wear || {}).tint };
+      for (let i = 0; i < 8; i++) {
+        const w = { place: S.wear && S.wear.place, tint };
+        for (const [slot] of KINDS.slice(1)) { const have = Object.values(CLOTHES).filter((x) => x.slot === slot && owns(x.id)); if (have.length && Math.random() < 0.8) { const x = any(have); w[slot] = x.id; if (x.main) tint[x.id] = any(Object.keys(window.Capy.TINTS)); } }
+        if (!w.place) delete w.place; S.wear = w; if (JSON.stringify(w) !== was) break;
+      }
+      trying = null; dye = {}; save(); reshop("[data-act=mix]"); hop();
+    },
     off() { const x = CLOTHES[trying]; if (x) { S.wear = { ...S.wear }; delete S.wear[x.slot]; trying = null; save(); reshop(`[data-item=${x.id}]`); } },
     backup, restore,
   };
@@ -1093,6 +1116,8 @@
       if (moving() && old && old !== calWeek) $(".cols").animate([{ opacity: 0, transform: `translateX(${old < calWeek ? 28 : -28}px)` }, { opacity: 1, transform: "none" }], { duration: 240, easing: OUT }); }
     else if (d.feel) { const s = find(d.id); if (s) { S.log[s.id] = { ...S.log[s.id], feel: d.feel }; const next = adapt(s); save(); draw(); toast(next || "Thanks. The plan stays as it is."); } }
     else if (d.item) { trying = trying === d.item ? null : d.item; reshop(`[data-item=${d.item}]`); }
+    else if (d.kind) { kind = d.kind; reshop(`[data-kind=${d.kind}]`); }
+    else if (d.dye) { const x = CLOTHES[trying]; if (x) { dye[x.id] = d.dye; if (S.wear && S.wear[x.slot] === x.id && owns(x.id)) { S.wear = dress(x); save(); } reshop(`[data-dye=${d.dye}]`); } }
     else if (d.place) { S.wear = { ...S.wear, place: d.place }; save(); reshop(`[data-place=${d.place}]`); }
     else if (d.act) ACT[d.act](b);
   });
