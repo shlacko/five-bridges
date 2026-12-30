@@ -494,6 +494,16 @@
     const words = flags.length > 1 ? `${flags.slice(0, -1).join(", ")} and ${flags.at(-1)}` : flags[0] || "";
     return { v, r, s, flags, easier: flags.length > 0, ill: !!(r && r.is === "high" && flags.length > 1), why: words && words[0].toUpperCase() + words.slice(1) };
   }
+  /** Her fitness score over time, from intervals.icu. list: [{ d, f: fitness, g: fatigue }]. null when there is none lately.
+      taper: true in the last weeks before the race, when a small drop is the plan. */
+  function fitness(list, t, taper) {
+    const l = (list || []).filter((x) => x.f > 0 && x.d <= t && x.d >= add(t, -84)).sort((x, y) => (x.d < y.d ? -1 : 1)), now = l.at(-1); if (!now || between(now.d, t) > 4) return null;
+    const want = add(t, -28), was = l.filter((x) => Math.abs(between(x.d, want)) <= 3).sort((x, y) => Math.abs(between(x.d, want)) - Math.abs(between(y.d, want)))[0];
+    const x = Math.round(now.f), by = was ? x - Math.round(was.f) : null, form = now.g > 0 && now.f >= 15 ? (now.f - now.g) / now.f : null, up = (n) => `${Math.abs(n)} in four weeks`;
+    const say = by === null ? "Four weeks of training will show which way it is going." : by >= 24 ? `Up ${up(by)}. That is a fast climb, so keep the easy days easy.` : by >= 2 ? `Up ${up(by)}. Your training is working.` : by <= -2 ? (taper ? `Down ${up(by)}, on purpose. You are resting for the race.` : `Down ${up(by)}. That is normal after easy weeks or a break, and it comes back.`) : "Steady for four weeks. You are holding on to what you built.";
+    const legs = form === null ? "" : form > 0.05 ? "You are well rested right now." : form < -0.3 ? "You have done a lot lately, so take the easy days easy." : "Your training and rest are in balance.";
+    return { x, by, say, legs, list: l.map((q) => [between(t, q.d) + 84, q.f]), top: x >= Math.round(Math.max(...l.map((q) => q.f))) && l.length > 40 && by >= 2 };
+  }
   /** Five heart rate zones that agree with the limits used everywhere else in the app. */
   function hrZones(z) {
     if (!z) return []; const lo = Math.round(z.easy * 0.92), [a, b] = z.reps;
@@ -616,6 +626,6 @@
   }
 
   root.Plan = { RACE, BLOCK_WEEKS, BLOCK_START, DIST, FULL_MI, TYPES, PHASES, TAG, ymd, day, add, monday, between, paces, mmss, hmm,
-    paceText, durText, target, findReps, findTest, fitOf, fitFromRun, repIs, judge, marks, report, cycle, repSpans, trace, review, ready, hrZones, levelOn, progress, checkin, heart, raceTime, build, tell, miles, bars, lines, icuText, icuEvents, isReps };
+    paceText, durText, target, findReps, findTest, fitOf, fitFromRun, repIs, judge, marks, report, cycle, repSpans, trace, review, ready, fitness, hrZones, levelOn, progress, checkin, heart, raceTime, build, tell, miles, bars, lines, icuText, icuEvents, isReps };
   if (typeof module !== "undefined") module.exports = root.Plan;
 })(typeof window !== "undefined" ? window : globalThis);

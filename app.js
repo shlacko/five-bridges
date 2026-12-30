@@ -115,10 +115,10 @@
   const wellNow = () => P.ready(S.well, today());
   async function getWell() {
     try {
-      const d = await icu(`wellness?oldest=${P.add(today(), -60)}&newest=${today()}`); if (!Array.isArray(d)) return;
+      const d = await icu(`wellness?oldest=${P.add(today(), -84)}&newest=${today()}`); if (!Array.isArray(d)) return;
       // Apple Watches send one kind of HRV and most others another, and the two must never be mixed.
       const n = (k) => d.filter((x) => x[k] > 0).length, k = n("hrvSDNN") > n("hrv") ? "hrvSDNN" : "hrv", num = (x, lo, hi) => (+x >= lo && +x <= hi ? Math.round(x * 10) / 10 : 0);
-      S.well = d.map((x) => ({ d: String(x.id || "").slice(0, 10), v: num(x[k], 5, 300), r: num(x.restingHR, 28, 120), s: num(x.sleepSecs / 3600, 1, 16) })).filter((x) => isDay(x.d) && (x.v || x.r || x.s)); S.welled = today(); write();
+      S.well = d.map((x) => ({ d: String(x.id || "").slice(0, 10), v: num(x[k], 5, 300), r: num(x.restingHR, 28, 120), s: num(x.sleepSecs / 3600, 1, 16), f: num(x.ctl, 0.5, 300), g: num(x.atl, 0.5, 400) })).filter((x) => isDay(x.d) && (x.v || x.r || x.s || x.f)); S.welled = today(); write();
     } catch { /* The rest of the app works without it. */ }
   }
   /** Offers an easier day after a bad night. It never changes anything by itself. */
@@ -127,15 +127,37 @@
     const w = wellNow(); if (!w.easier) return "";
     return `<div class="msg stack"><p><b>Want an easier day?</b> ${w.why}. ${w.ill ? "If you feel ill, rest instead." : s.type === "easy" ? "A shorter run is plenty." : "The hard work can wait. If you feel good, run as planned."}</p><div class="row"><button class="go" type="button" data-act="easier">Make today easier</button><button type="button" data-act="keepday">Keep it as planned</button>${w.ill ? `<button class="quiet" type="button" data-act="unwell">I feel ill</button>` : ""}</div></div>`;
   }
+  function fitCard() {
+    const t = today(), left = P.between(t, P.RACE), f = P.fitness(S.well, t, left >= 0 && left <= 21); if (!f) return "";
+    const v = f.list.map((x) => x[1]), lo = Math.min(...v), hi = Math.max(...v), pad = Math.max(2, (hi - lo) * 0.15), Y = (x) => ((hi + pad - x) / (hi - lo + pad * 2) * 100).toFixed(1), last = f.list.at(-1), first = P.add(t, -84);
+    const line = f.list.map(([x, y]) => `${x},${Y(y)}`).join(" ");
+    return `<section class="card fit"><div class="stack"><h2>Your fitness</h2><p class="score"><b class="num">${f.x}</b>${f.by ? `<span class="by${f.by > 0 ? " up" : ""}">${f.by > 0 ? "▲" : "▼"} ${Math.abs(f.by)}</span>` : ""}${f.top ? `<span class="new">Highest in 12 weeks</span>` : ""}</p><p>${f.say}${f.legs ? ` ${f.legs}` : ""}</p></div>
+      <div class="stack tight"><div class="fitline" role="img" aria-label="Fitness over the last 12 weeks, from ${Math.round(v[0])} to ${f.x}"><svg viewBox="0 0 84 100" preserveAspectRatio="none" aria-hidden="true"><polygon points="${f.list[0][0]},100 ${line} ${last[0]},100"/><polyline points="${line}"/></svg><i class="end" style="left:${(last[0] / 84 * 100).toFixed(1)}%;top:${Y(last[1])}%"></i></div><div class="mins"><span>${md(first)}</span><span>Today</span></div></div>
+      <p class="dim small">The score comes from intervals.icu and counts about six weeks of training, so it moves slowly. Compare it with your own past, never with anyone else's.</p></section>`;
+  }
+  const hm = (h) => { const m = Math.round(h * 60); return `${Math.floor(m / 60)} h ${String(m % 60).padStart(2, "0")}`; };
+  const WELL = { s: ["Sleep", "", (x) => hm(x)], v: ["HRV", "ms", (x) => `${Math.round(x)} ms`], r: ["Resting heart rate", "bpm", (x) => `${Math.round(x)} bpm`] };
+  const off = (k, q) => (k === "s" ? q.is === "low" : k === "v" ? q.is !== "ok" : q.is === "high");
+  const usual = (k, q) => (q.soon || !q.usual ? "I need about 10 days to learn your usual." : `Your usual: ${k === "s" ? hm(q.usual) : `${Math.round(q.lo)}–${Math.round(q.hi)} ${WELL[k][1]}`}`);
   function wellCard() {
     const w = wellNow(), t = today(), any = S.well.length && [w.v, w.r, w.s].some(Boolean);
     if (!any) return S.icuKey ? `<section class="card"><h2>Recovery</h2><p>Your sleep, HRV and resting heart rate show up here once your watch sends them to intervals.icu.</p><p class="dim small">On intervals.icu, open Settings, find your watch, and turn on wellness data. Not every watch sends all three.</p></section>` : "";
-    const hm = (h) => `${Math.floor(h + 1 / 120)} h ${String(Math.round(h * 60) % 60).padStart(2, "0")}`, days = [...Array(14)].map((_, i) => P.add(t, i - 13));
-    const one = (name, k, q, show, unit, words) => { if (!q) return "";
-      const pts = days.map((d, i) => [i, (S.well.find((x) => x.d === d) || {})[k] || 0]).filter((x) => x[1]), all = [...pts.map((x) => x[1]), ...(q.hi ? [q.lo, q.hi] : [])], lo = Math.min(...all), hi = Math.max(...all), Y = (v) => (hi === lo ? 50 : 92 - (v - lo) / (hi - lo) * 84), last = pts.at(-1);
-      return `<div class="stat3"><span>${name}</span><b class="num">${q.x ? show(q.x) : "–"}${q.x && unit ? ` <small>${unit}</small>` : ""}</b><div class="spark" aria-hidden="true">${q.hi ? `<i class="goal" style="top:${Y(q.hi).toFixed(1)}%;height:${(Y(q.lo) - Y(q.hi)).toFixed(1)}%"></i>` : ""}<svg viewBox="0 0 13 100" preserveAspectRatio="none"><polyline points="${pts.map(([i, v]) => `${i},${Y(v).toFixed(1)}`).join(" ")}"/></svg>${last ? `<i class="end${q.is === "low" && k !== "r" || q.is === "high" && k !== "s" ? " off" : ""}" style="left:${(last[0] / 13 * 100).toFixed(1)}%;top:${Y(last[1]).toFixed(1)}%"></i>` : ""}</div><span class="small dim">${q.soon ? "Learning what is usual for you" : `${q.is === "none" ? "Not in yet today" : words[q.is]}. Usual: ${k === "s" ? hm(q.usual) : `${Math.round(q.lo)}–${Math.round(q.hi)}`}`}</span></div>`; };
-    return `<section class="card"><div class="row apart"><h2>Recovery</h2><span class="dim small">Last 14 days</span></div><div class="three">${one("Sleep", "s", w.s, hm, "", { ok: "A good night", low: "Short night", high: "Longer than usual" })}${one("HRV", "v", w.v, (x) => Math.round(x), "ms", { ok: "In your usual range", low: "Lower than usual", high: "Higher than usual" })}${one("Resting heart rate", "r", w.r, (x) => Math.round(x), "bpm", { ok: "In your usual range", low: "Lower than usual", high: "Higher than usual" })}</div>
-      <p class="dim small">${w.easier ? "Today I can make your run easier if you want." : "Compared with your own last 60 days, not with other people."} HRV is the tiny change in time between heartbeats. A number far from your usual can mean you need more rest.</p></section>`;
+    const days = [...Array(14)].map((_, i) => P.add(t, i - 13)), at = (k, d) => (S.well.find((x) => x.d === d) || {})[k] || 0;
+    const letters = `<div class="wd" aria-hidden="true">${days.map((d) => `<span${d === t ? ' class="now"' : ""}>${wd(d)[0]}</span>`).join("")}</div>`;
+    const tile = (k, q, plot, words) => `<section class="tile ${k}"><div class="row apart"><h3>${WELL[k][0]}${k === "r" && q.x ? `<svg class="pulse" style="--beat:${(60 / q.x).toFixed(2)}s" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 20s-7.5-4.7-9.3-9.2C1.4 7.4 3.5 4.5 6.700 4.500c2.200 0 3.900 1.200 5.300 3.200 1.400-2 3.100-3.200 5.300-3.200 3.200 0 5.300 2.900 4 6.300C19.500 15.300 12 20 12 20z"/></svg>` : ""}</h3><span class="is ${q.soon || q.is === "none" ? "" : off(k, q) ? "off" : "ok"}">${q.soon ? "Learning" : q.is === "none" ? "Not in yet" : words[q.is]}</span></div>
+      <p class="stat3"><b class="num">${q.x ? (k === "s" ? hm(q.x) : `${Math.round(q.x)} <small>${WELL[k][1]}</small>`) : "–"}</b></p>
+      <div class="wp" data-k="${k}" role="img" aria-label="${WELL[k][0]}, last 14 days. ${q.x ? `Today ${WELL[k][2](q.x)}.` : ""}${q.usual ? ` Usual ${k === "s" ? hm(q.usual) : `${Math.round(q.lo)} to ${Math.round(q.hi)}`}.` : ""}">${plot}<i class="cur" hidden></i></div>${letters}
+      <p class="small dim say2">${usual(k, q)}</p></section>`;
+    const bars2 = (q) => { const top = Math.max(9, ...days.map((d) => at("s", d))), h = (v) => (v / top * 100).toFixed(1);
+      return `${days.map((d) => { const v = at("s", d), low = v && (v < 6 || (q.usual && v < q.usual - 1.5 && v < 7)); return `<b class="${low ? "off" : ""}${d === t ? " now" : ""}" style="height:${v ? h(v) : 0}%"></b>`; }).join("")}${q.usual ? `<i class="mid" style="bottom:${h(q.usual)}%"></i>` : ""}`; };
+    const line = (k, q) => { const pts = days.map((d, i) => [(i + 0.5) / 14 * 100, at(k, d), d]).filter((x) => x[1]); if (!pts.length) return "";
+      const all = [...pts.map((x) => x[1]), ...(q.hi ? [q.lo, q.hi] : [])], lo = Math.min(...all), hi = Math.max(...all), gap = Math.max(hi - lo, 4), Y = (v) => (90 - (v - lo) / gap * 78).toFixed(1), l = pts.map(([x, v]) => `${x.toFixed(1)},${Y(v)}`).join(" ");
+      return `${q.hi ? `<i class="goal" style="top:${Y(q.hi)}%;height:${(Y(q.lo) - Y(q.hi)).toFixed(1)}%"></i>` : ""}<svg viewBox="0 0 100 100" preserveAspectRatio="none" aria-hidden="true"><defs><linearGradient id="g-${k}" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="currentColor" stop-opacity=".34"/><stop offset="1" stop-color="currentColor" stop-opacity="0"/></linearGradient></defs><polygon fill="url(#g-${k})" points="${pts[0][0].toFixed(1)},100 ${l} ${pts.at(-1)[0].toFixed(1)},100"/><polyline points="${l}"/></svg>${pts.map(([x, v, d]) => `<em class="${q.hi && (k === "v" ? v < q.lo || v > q.hi : v > q.hi) ? "off" : ""}${d === t ? " now" : ""}" style="left:${x.toFixed(1)}%;top:${Y(v)}%"></em>`).join("")}`; };
+    const same = { ok: "Usual range", low: "Lower", high: "Higher" }, none = ![w.v, w.r, w.s].some((q) => q && q.x), learn = [w.v, w.r, w.s].every((q) => !q || q.soon);
+    return `<section class="card recov"><div class="row apart"><h2>Recovery</h2><span class="dim small">Last 14 days</span></div>
+      <p class="verd ${none || learn ? "" : w.easier ? "off" : "ok"}"><b>${none ? "No numbers yet today" : learn ? "Getting to know you" : w.easier ? "Take it easier today" : "Good to go"}</b><span>${none ? "They come in after your watch syncs." : learn ? "After about 10 days I can tell what is usual for you." : w.easier ? `${w.why}.` : "Everything is where it usually is for you."}</span></p>
+      <div class="tiles">${w.s ? tile("s", w.s, bars2(w.s), { ok: "Good night", low: "Short night", high: "Long night" }) : ""}${w.v ? tile("v", w.v, line("v", w.v), same) : ""}${w.r ? tile("r", w.r, line("r", w.r), same) : ""}</div>
+      <details><summary>What do these mean?</summary><div class="stack"><p>HRV is the tiny change in time between heartbeats. A number far from your usual can mean you need more rest. A resting heart rate above your usual can mean the same.</p><p>Everything is compared with your own last 60 days, not with other people. The shaded band is your usual range, and orange marks a day outside it. The dashed line is your usual sleep.</p><table class="vs"><thead><tr><td></td><th scope="col">Sleep</th><th scope="col">HRV</th><th scope="col">Resting</th></tr></thead><tbody>${[...days].reverse().map((d) => `<tr><th scope="row">${md(d)}</th><td>${at("s", d) ? hm(at("s", d)) : ""}</td><td>${at("v", d) ? Math.round(at("v", d)) : ""}</td><td>${at("r", d) || ""}</td></tr>`).join("")}</tbody></table></div></details></section>`;
   }
   const lapped = (s) => P.isReps(s.type) || s.type === "test";
   /** Her 5K time from a test, typed in or read from the laps: [seconds, heart rate], or null. */
@@ -255,17 +277,18 @@
   const less = matchMedia("(prefers-reduced-motion: reduce)"), OUT = "cubic-bezier(.23,1,.32,1)", DRAWER = "cubic-bezier(.32,.72,0,1)";
   const moving = () => S.motion === "on" || (S.motion !== "off" && !less.matches);
   const seen = new Set();
+  let side = 1; // which way the pages move: like walking along the tabs
   function play(els, from, opt, gap) {
     [...els].forEach((el, i) => el.animate([from, { opacity: 1, transform: "none" }], { duration: 260, easing: OUT, fill: "backwards", ...opt, delay: (opt.delay || 0) + i * gap }));
   }
   function enter() {
     if (!moving() || !document.body.animate) return;
     const root = $("#main"), first = !seen.has(tab); seen.add(tab);
-    play($$(".wrap > *", root).slice(0, 8), { opacity: 0, transform: `translateY(${first ? 14 : 6}px)` }, { duration: first ? 300 : 180 }, first ? 45 : 0);
+    play($$(".wrap > *", root).slice(0, 8), { opacity: 0, transform: `translateY(${first ? 14 : 0}px) translateX(${first ? 0 : side * 14}px)` }, { duration: first ? 300 : 220 }, first ? 45 : 0);
     if (!first) return;
-    const grow = { opacity: 1, transform: "scaleY(.12)" };
-    for (const set of $$(".bars:not(.mini), .strip, .road, .block", root)) { const b = $$("i", set); play(b, grow, { duration: 480, delay: 160 }, Math.min(22, 320 / b.length)); }
-    play($$(".hist .bar i", root), { opacity: 1, transform: "scaleX(0.05)" }, { duration: 480, delay: 160 }, 30);
+    if (tab === "today") speak(root);
+    // The big word of the day comes up like a sign being raised.
+    for (const w of $$(".word", root)) w.animate([{ clipPath: "inset(0 0 100% 0)", transform: "translateY(38%)" }, { clipPath: "inset(-10% -10% -10% -10%)", transform: "none" }], { duration: 620, delay: 180, easing: OUT, fill: "backwards" });
     if (tab !== "home") return;
     play($$(".pet", root), { opacity: 0, transform: "translateY(36px) scale(.94)" }, { duration: 520, delay: 120, easing: "cubic-bezier(.34,1.4,.64,1)" }, 0);
     play($$(".say", root), { opacity: 0, transform: "scale(.95)" }, { duration: 240, delay: 420 }, 0);
@@ -276,6 +299,64 @@
       knob.animate([{ transform: `rotate(-${knob.dataset.turn}deg)` }, { transform: "rotate(0deg)" }], slow);
     }
     for (const dd of $$(".nums dd", root)) count(dd.firstChild);
+  }
+  // Charts wait, ready to go, and draw themselves when she scrolls to them. Everything is there without motion too.
+  // A page redraws whenever new runs come in, so each chart is remembered once it has played.
+  let watch = null; const drawn = new Set();
+  function reveal(root) {
+    if (!moving() || !document.body.animate) return;
+    const main = root.id === "main", names = new Map(), nth = {}, name = (h) => { if (!names.has(h)) { const k = `${tab}|${h.className || h.tagName}|${h.dataset.k || ""}`; nth[k] = (nth[k] || 0) + 1; names.set(h, k + nth[k]); } return names.get(h); };
+    const wait = new Map(), pop = "cubic-bezier(.34,1.4,.64,1)";
+    const hold = (host, els, from, opt, gap) => { if (main && drawn.has(name(host))) return; const list = [...els].map((el, i) => { const x = el.animate([from, { opacity: 1, transform: "none", ...(from.clipPath ? { clipPath: "inset(-12px -12px -12px 0)" } : {}) }], { duration: 420, easing: OUT, fill: "backwards", ...opt, delay: ((opt && opt.delay) || 0) + i * (gap || 0) }); x.pause(); return x; }); if (list.length) wait.set(host, [...(wait.get(host) || []), ...list]); };
+    const draws = { clipPath: "inset(-12px 100% -12px 0)" }, fade = { opacity: 0 }, grow = { transform: "scaleX(.02)" }, rise = { transform: "scaleY(.05)" }, dot = { opacity: 0, transform: "scale(0)" };
+    for (const h of $$(".trace", root)) { hold(h, $$(".plot .rep", h), { opacity: 0, transform: "scaleY(.05)" }, { duration: 360 }, 25); hold(h, $$(".plot .goal, .plot .limit", h), fade, { delay: 150 }); hold(h, $$("svg", h), draws, { duration: 1300, delay: 200, easing: "cubic-bezier(.45,.05,.3,1)" }, 120); hold(h, $$(".drift, .tag", h), fade, { duration: 500, delay: 1150 }); }
+    for (const h of $$(".fitline", root)) { hold(h, $$("svg", h), draws, { duration: 900, easing: "cubic-bezier(.45,.05,.3,1)" }); hold(h, $$(".goal", h), fade); hold(h, $$(".end", h), dot, { duration: 380, delay: 760, easing: pop }); }
+    for (const h of $$(".wp", root)) { hold(h, $$(".goal, .mid", h), fade, { duration: 600, delay: 300 }); hold(h, $$("b", h), { transform: "scaleY(0)" }, { duration: 620, easing: "cubic-bezier(.3,1.35,.5,1)" }, 32); hold(h, $$("svg", h), draws, { duration: 1000, easing: "cubic-bezier(.45,.05,.3,1)" }); hold(h, $$("em", h), dot, { duration: 300, delay: 160, easing: pop }, 58); }
+    for (const h of $$(".verd", root)) hold(h, [h], { opacity: 0, transform: "scale(.97)" }, { duration: 420, easing: pop });
+    for (const h of $$(".zones, .paces, .earn", root)) hold(h, h.children, { opacity: 0, transform: "translateX(-10px)" }, { duration: 320 }, 45);
+    for (const h of $$(".mix", root)) hold(h, $$(".parts > *", h), grow, { duration: 520 }, 60);
+    for (const h of $$(".hist", root)) hold(h, $$(".bar i", h), grow, { duration: 620 }, 55);
+    for (const h of $$(".bars:not(.mini), .strip, .road, .block, .months, .years", root)) { const b = $$("i", h); hold(h, b, rise, { duration: 560, delay: 60, easing: "cubic-bezier(.3,1.25,.5,1)" }, Math.min(32, 420 / Math.max(1, b.length))); }
+    for (const h of $$(".steps, .gym ol, dl.nums", root)) hold(h, h.children, { opacity: 0, transform: "translateY(10px)" }, { duration: 340 }, 50);
+    [...$$(".week .day", root)].slice(0, 40).forEach((h) => hold(h, [h], { opacity: 0, transform: "translateX(-14px)" }, { duration: 340 }));
+    for (const h of $$(".tells.guide", root)) hold(h, h.children, { opacity: 0, transform: "translateY(18px) scale(.95)" }, { duration: 460, easing: pop }, 130);
+    // Cards further down the page rise as she gets to them.
+    if (main) for (const h of $$(".card, .tile, .it", root)) { const top = h.getBoundingClientRect().top; if (top > innerHeight * 0.92) hold(h, [h], { opacity: 0, transform: h.matches(".it") ? "translateY(14px) scale(.92)" : "translateY(30px) scale(.985)" }, { duration: h.matches(".it") ? 340 : 520, easing: h.matches(".it") ? pop : OUT }); }
+    for (const h of $$(".repgrid button", root)) hold(h, $$(".cells > *", h), dot, { duration: 260, easing: pop }, 22);
+    for (const h of $$(".lane", root)) hold(h, $$("u", h), { opacity: 0, transform: "scaleX(.1)" }, { duration: 360 }, 45);
+    for (const h of $$(".range", root)) hold(h, $$(".m, .me", h), fade, { duration: 360, delay: 200 });
+    for (const h of $$("#sheet .bars", root)) hold(h, $$("i", h), rise, { duration: 420 }, 18);
+    const nums = new Set([...$$(".stat3 .num, .score .num", root)].filter((x) => !main || !drawn.has(name(x))));
+    const start = (el) => { if (main) drawn.add(name(el)); for (const x of wait.get(el) || []) x.play(); wait.delete(el); if (nums.delete(el)) count(el.firstChild); };
+    if (main && watch) { watch.disconnect(); watch = null; }
+    if (!("IntersectionObserver" in window)) { [...wait.keys(), ...nums].forEach(start); return; }
+    const look = (margin) => { const eye = new IntersectionObserver((list) => { for (const e of list) if (e.isIntersecting) { eye.unobserve(e.target); start(e.target); } }, { rootMargin: `0px 0px ${margin} 0px` }); return eye; };
+    // Cards set off just before they come into view, charts once they are really there.
+    const near = look("12%"), here = look("-3%");
+    for (const el of new Set([...wait.keys(), ...nums])) (el.matches(".card, .it, .day") ? near : here).observe(el);
+    if (main) watch = { disconnect() { near.disconnect(); here.disconnect(); } };
+  }
+  // Coins earned or spent run from the old number to the new one.
+  let had = null;
+  function tally(root) {
+    const n = purse(), was = had; had = n; if (was === null || was === n || !moving() || !document.body.animate) return;
+    for (const b of $$(".topurse .amt .num, .purse:not(.big2) .amt .num", root)) {
+      const t0 = performance.now(), tick = (now) => { const k = Math.min(1, Math.max(0, (now - t0) / 700)); b.textContent = Math.round(was + (n - was) * (1 - (1 - k) ** 3)); if (k < 1 && b.isConnected) requestAnimationFrame(tick); }; requestAnimationFrame(tick);
+      b.closest(".topurse, .purse").animate([{ transform: "none" }, { transform: `scale(${n > was ? 1.09 : 0.95})`, offset: 0.35 }, { transform: "none" }], { duration: 460, easing: OUT });
+    }
+  }
+  /** Coins drop in one by one on the finish screen. */
+  function rain(root) {
+    if (!moving() || !document.body.animate) return;
+    play($$(".hooray .big2", root), { opacity: 0, transform: "translateY(-46px) scale(.6)" }, { duration: 640, delay: 420, easing: "cubic-bezier(.3,1.7,.5,1)" }, 0);
+    play($$(".hooray h2, .hooray > p", root), { opacity: 0, transform: "translateY(14px)" }, { duration: 360, delay: 220 }, 90);
+  }
+  /** Capy steps in, then says his lines one after the other. */
+  function speak(root) {
+    if (!moving() || !document.body.animate) return;
+    play($$(".tells .who", root), { opacity: 0, transform: "translateY(26px) scale(.9)" }, { duration: 460, delay: 140, easing: "cubic-bezier(.34,1.4,.64,1)" }, 0);
+    play($$(".tells .talk", root), { opacity: 0, transform: "scale(.96)" }, { duration: 260, delay: 260 }, 0);
+    play($$(".tells .talk p", root), { opacity: 0, transform: "translateY(8px)" }, { duration: 300, delay: 380 }, 110);
   }
   /** Runs a plain number up to its value; anything else (a time, a range) stays put. */
   function count(node) {
@@ -347,7 +428,7 @@
     return `<div class="wrap">${top1(left)}<div class="hometop"><div class="stack">${head("New York City Marathon", `Sunday, November 7, 2027${left >= 0 && w ? `. ${where(w)}.` : ""}`)}<div><button type="button" class="topurse" data-tab="shop">${coins(purse())}<span>${esc(S.capy)}'s shop</span></button></div></div>${capybara(s, st, x, w, left)}</div>
       <div class="top"><section class="card far">${big}<p>${left < 0 ? "All 18 weeks are behind you." : n ? esc(w.say) : `Base weeks for now. Your 18-week block starts ${fmt(P.BLOCK_START, { month: "long", day: "numeric" })}.`}</p></section>
         <section class="card day1${s ? " neon" : ""}"${s ? ` style="--c:${own(s)}"` : ""}>${day}${left < 0 ? "" : `<div class="row foot"><button class="go" type="button" data-tab="today">See today</button>${x ? `<span class="with">${ICON}${lifted(x) ? "Lifting done" : "Lifting too"}</span>` : ""}</div>`}</section></div>
-      ${wellCard()}
+      ${fitCard()}${wellCard()}
       <div class="two">${factCard()}${bestCard() || road2(list, t)}</div>
       <section class="card"><h2>Your numbers</h2><dl class="nums">
         ${stat("Marathon estimate today", `${P.hmm(pace.finish[0])}–${P.hmm(pace.finish[1])}`)}
@@ -530,7 +611,7 @@
         <p>${esc(why)}</p><p><b>How it should feel:</b> ${esc(k === "race" ? "Easy at first, honest work by the end." : P.TYPES[k].feel)}</p>
         ${s ? `<div><button type="button" data-open="${s.id}">${s.date >= t ? "Next" : "Example"}: ${md(s.date)}, ${esc(s.title)}</button></div>` : ""}</section>`;
     };
-    return `<div class="wrap">${head("Sessions", "Six kinds of run and two kinds of lifting. This way of training is called Norwegian singles.")}
+    return `<div class="wrap">${head("Sessions", "Every kind of run in your plan, and two kinds of lifting. This way of training is called Norwegian singles.")}
       <section class="card tint"><h2>Finish every rep day able to do two more</h2><p>That is the whole idea: one run a day, up to two days a week of reps at a pace you control, and everything else easy. If you are racing the reps, slow down.</p></section>
       ${allLifts().some((x) => x.date === t) ? liftCard(t) : ""}
       <section class="tells guide"><div class="talk"><p><b>Tap a workout below and I will explain it</b>What it trains, why it is on that day, and my tip for running it.</p></div><div class="who">${dressed("stand", 5)}</div></section>
@@ -626,7 +707,7 @@
   function show() {
     if (leaving) { leaving.cancel(); leaving = null; }
     if (!sheet.open) { sheet.showModal(); if (moving() && sheet.animate) sheet.animate([hidden(), { transform: "none", opacity: 1 }], { duration: phone.matches ? 380 : 200, easing: phone.matches ? DRAWER : OUT }); }
-    sheet.scrollTop = 0;
+    sheet.scrollTop = 0; reveal(sheet); speak(sheet); rain(sheet);
     if (!$(".grab", sheet)) sheet.firstElementChild.insertAdjacentHTML("afterbegin", '<div class="grab"></div>');
   }
   function shut(from) {
@@ -866,7 +947,7 @@
   /** The whole run as two lines over the same minutes: heart rate on top, pace below. */
   function runChart(s, w) {
     const act = runOn(s.date), tr = traceOf(s);
-    if (!tr) return !act ? "" : S.icuKey && TRACES.get(act.id) === null ? `<p class="dim" role="status">Loading your whole run…</p>` : TRACES.get(act.id) === "err" ? `<p class="small dim">The graph did not load. Close this and open it again to retry.</p>` : !S.icuKey ? "" : `<p class="small dim">There is no full recording for this run, so there is no graph. That happens when it reaches intervals.icu through Strava.</p>`;
+    if (!tr) return !act ? "" : S.icuKey && TRACES.get(act.id) == null ? `<p class="dim" role="status">Loading your whole run…</p>` : TRACES.get(act.id) === "err" ? `<p class="small dim">The graph did not load. Close this and open it again to retry.</p>` : !S.icuKey ? "" : `<p class="small dim">There is no full recording for this run, so there is no graph. That happens when it reaches intervals.icu through Strava.</p>`;
     const r = resOf(s), pts = tr.pts, X = (m) => (m / tr.len * 100).toFixed(2), set = tr.spans.length > 0, inRep = (m) => tr.spans.some(([q, z]) => m >= q && m <= z), hard = s.type === "race" || s.type === "test", reps = P.isReps(s.type);
     // Colour only where there is something to say: good, too high, or neither.
     const kind = (x) => (!w.limit || hard || (reps && set && !inRep(x.m)) ? "n" : x.h > w.limit + (reps ? 3 : 2) ? "hi" : reps && !set ? "n" : "ok");
@@ -896,6 +977,15 @@
     const cur = $(".cur", box); cur.hidden = false; cur.style.left = `${b.left - o.left + x.m / tr.len * b.width}px`;
     $("#read", sheet).innerHTML = `<b>Minute ${Math.floor(x.m)}</b>${x.h ? `, ${x.h} bpm` : ""}${x.p ? `, ${P.mmss(x.p)} per mile` : ""}`;
   }
+  /** The same for the recovery charts: slide across to read any night. */
+  function scrubWell(e) {
+    const box = e.target.closest && e.target.closest(".wp"); if (!box) return;
+    const b = box.getBoundingClientRect(), i = Math.min(13, Math.max(0, Math.floor((e.clientX - b.left) / b.width * 14))), d = P.add(today(), i - 13), k = box.dataset.k, v = (S.well.find((x) => x.d === d) || {})[k];
+    const cur = $(".cur", box); cur.hidden = false; cur.style.left = `${(i + 0.5) / 14 * 100}%`;
+    $(".say2", box.parentElement).innerHTML = `<b>${fmt(d, { weekday: "short", month: "short", day: "numeric" })}</b>: ${v ? WELL[k][2](v) : "nothing recorded"}`;
+  }
+  function restWell(e) { const box = e.target.closest && e.target.closest(".wp"); if (!box || box.contains(e.relatedTarget)) return; $(".cur", box).hidden = true; const k = box.dataset.k, q = wellNow()[k]; if (q) $(".say2", box.parentElement).textContent = usual(k, q); }
+  $("#main").addEventListener("pointermove", scrubWell); $("#main").addEventListener("pointerdown", scrubWell); $("#main").addEventListener("pointerout", restWell);
   sheet.addEventListener("pointermove", scrub); sheet.addEventListener("pointerdown", scrub);
 
   /** Planned against actual, for a finished run. */
@@ -974,7 +1064,7 @@
     show();
     const again = () => { const box = $(".result", sheet); if (sheet.open && box && box.dataset.id === id) box.innerHTML = result(s, status(s)); };
     if (st.synced && S.icuKey && lapped(s) && !resOf(s)) getLaps(s).then((ok) => { if (ok) { settle(); again(); } });
-    if (st.synced && S.icuKey && !traceOf(s) && TRACES.get(runOn(s.date).id) !== false) { getTrace(s, runOn(s.date)).then(again); again(); }
+    if (st.synced && S.icuKey && !traceOf(s) && TRACES.get(runOn(s.date).id) !== false) getTrace(s, runOn(s.date)).then(() => { again(); const box = $(".result", sheet); if (sheet.open && box && box.dataset.id === id) { reveal(box); if (moving() && box.animate) play($$(".tells .talk p", box), { opacity: 0.2 }, { duration: 320 }, 60); } });
   }
   sheet.addEventListener("click", (e) => { if (e.target === sheet || e.target.closest("[data-close]")) shut(); });
 
@@ -1247,6 +1337,7 @@
       const bad = Number.isNaN(max) ? "Highest heart rate should be between 140 and 225." : Number.isNaN(lt) ? "Threshold should be between 121 and 214." : Number.isNaN(age) ? "Age should be a number, like 30." : max && lt && lt >= max ? "Threshold has to be lower than your highest heart rate." : "";
       if (bad) { er.textContent = bad; er.hidden = false; return; }
       S.zone = max || lt || age ? { ...(max ? { max } : {}), ...(lt ? { lt } : {}), ...(age ? { age } : {}) } : null; save(); draw(); toast(zones() ? "Your zones are saved." : "Saved. Your zones show up once I know a heart rate."); };
+    if (S.ready) { reveal($("#main")); tally($("#main")); }
     const r = $("#runner"); if (r) r.onsubmit = (e) => { e.preventDefault(); const p = readRunner(r); if (!p) return;
       const shape = p.days !== S.profile.days || p.longDay !== S.profile.longDay;
       S.profile = p; if (!S.start) S.start = today(); if (shape) S.moves = {}; save(); rebuild();
@@ -1268,7 +1359,7 @@
       catch (x) { S.icuKey = old; S.joined = was; if (joining) S.start = null; write(); er.textContent = x.message; er.hidden = false; btn.disabled = false; btn.textContent = joining ? "Match phones" : "Connect"; }
     };
   }
-  function go(t) { if (t !== tab) { trying = null; dye = {}; kind = "all"; } tab = t; late = false; draw(); scrollTo(0, 0); enter(); }
+  function go(t) { const at = (k) => { const i = NAV.findIndex((n) => n[0] === k); return i < 0 ? NAV.length : i; }; side = at(t) < at(tab) ? -1 : 1; if (t !== tab) { trying = null; dye = {}; kind = "all"; } tab = t; late = false; draw(); scrollTo(0, 0); enter(); }
   less.addEventListener?.("change", () => { if (!sheet.open && tab !== "settings") draw(); });
   const ACT = {
     next() { step++; draw(); scrollTo(0, 0); }, join() { joining = true; draw(); scrollTo(0, 0); }, back() { if (joining) joining = false; else step--; draw(); scrollTo(0, 0); },
@@ -1283,12 +1374,12 @@
       const l = JSON.parse(b.dataset.lines); talk = (talk + 1) % l.length; const p = $("#line"); p.textContent = l[talk]; if (moving()) p.animate([{ opacity: 0, transform: "translateY(4px)" }, { opacity: 1, transform: "none" }], { duration: 200, easing: OUT });
       b.classList.remove("petted"); void b.offsetWidth; b.classList.add("petted");
     },
-    motion(b) { S.motion = b.dataset.v; save(); seen.delete("home"); draw(); enter(); },
+    motion(b) { S.motion = b.dataset.v; save(); seen.delete("home"); drawn.clear(); draw(); enter(); },
     lbs(b) { putLbs(b.dataset.id); save(); shut(); draw(); toast("Weights saved."); },
-    easier() { S.asked = today(); S.care = toned("tired", "day").care; save(); rebuild(); draw(); toast(`Today is easier now.${S.icuKey ? " Send your workouts to your watch again to update them." : ""}`); },
+    easier() { S.asked = today(); S.care = toned("tired", "day").care; save(); rebuild(); seen.delete("today"); draw(); if (tab === "today") enter(); toast(`Today is easier now.${S.icuKey ? " Send your workouts to your watch again to update them." : ""}`); },
     keepday() { S.okay = today(); write(); draw(); },
     good() { S.asked = today(); save(); draw(); }, unwell() { openCare(); }, period() { openCare("period"); },
-    lighten() { const k = P.cycle(S.cycle.starts, today()); S.cycle.quiet = k.next; S.care = toned("period", "few").care; save(); rebuild(); draw(); toast(`Three lighter days.${S.icuKey ? " Send your workouts to your watch again to update them." : ""}`); },
+    lighten() { const k = P.cycle(S.cycle.starts, today()); S.cycle.quiet = k.next; S.care = toned("period", "few").care; save(); rebuild(); seen.delete("today"); draw(); if (tab === "today") enter(); toast(`Three lighter days.${S.icuKey ? " Send your workouts to your watch again to update them." : ""}`); },
     started() { openCare("period"); }, notnow() { const k = P.cycle(S.cycle.starts, today()); S.cycle.quiet = k.next; write(); draw(); },
     forget() { if (!confirm("Turn this off and delete the dates on this phone?")) return; S.cycle = null; write(); draw(); toast("Deleted from this phone."); },
     // From full rest she comes back through one easy day; from an easy day, straight to the plan.
@@ -1336,7 +1427,8 @@
     const b = e.target.closest("button"); if (!b) return; const d = b.dataset;
     if (d.tab) go(d.tab); else if (b.id === "gear") go("settings"); else if (d.open) openSession(d.open);
     else if (d.week) { const old = calWeek; calWeek = d.week === "now" ? null : weeks[+d.week].monday; draw(); if (b.closest(".block")) scrollTo(0, 0);
-      if (moving() && old && old !== calWeek) $(".cols").animate([{ opacity: 0, transform: `translateX(${old < calWeek ? 28 : -28}px)` }, { opacity: 1, transform: "none" }], { duration: 240, easing: OUT }); }
+      if (moving() && old && old !== calWeek) $(".cols").animate([{ opacity: 0, transform: `translateX(${old < calWeek ? 28 : -28}px)` }, { opacity: 1, transform: "none" }], { duration: 240, easing: OUT });
+      if (moving() && old && old !== calWeek) { const go = old < calWeek ? 1 : -1, l = [...$$(".cols > *")]; play(go > 0 ? l : l.reverse(), { opacity: 0, transform: `translateX(${go * 22}px)` }, { duration: 320 }, 32); play($$(".cols .bars i"), { opacity: 1, transform: "scaleY(.05)" }, { duration: 420, delay: 160 }, 6); } }
     else if (d.feel) { const s = find(d.id); if (s) { S.log[s.id] = { ...S.log[s.id], feel: d.feel }; const next = adapt(s); save(); draw(); toast(next || "Thanks. The plan stays as it is."); } }
     else if (d.item) { trying = trying === d.item ? null : d.item; reshop(`[data-item=${d.item}]`); }
     else if (d.kind) { kind = d.kind; reshop(`[data-kind=${d.kind}]`); }
