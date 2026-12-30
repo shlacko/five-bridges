@@ -14,7 +14,9 @@
   const KEY = "five-bridges-v1";
   const blank = () => ({ v: 1, profile: { raceDist: "half", raceSec: 7500, level: "mid", days: 5, longDay: "sun", lifts: 2, repAdj: 0 },
     start: null, ready: false, log: {}, moves: {}, acts: [], hidden: 0, icuKey: "", lastSync: null,
-    care: {}, ask: true, asked: "", liftDays: [], capy: "Capy", motion: "auto", doc: {}, joined: false, matched: null });
+    care: {}, ask: true, asked: "", liftDays: [], capy: "Capy", motion: "auto", doc: {}, joined: false, matched: null,
+    res: {}, coin: {}, own: {}, wear: null, told: 0,
+    tune: {}, check: null, fullAt: null, best: {}, hr: null, asked2: "" });
   // Older saves and backups lack the newer fields: fill them in, never drop what is there.
   const fill = (d) => ({ ...blank(), ...d, profile: { ...blank().profile, ...d.profile } });
   let S = blank(), canSave = true;
@@ -28,7 +30,7 @@
   // Everything both phones share is a flat list of small entries, each with the time it was last
   // changed. Merging two copies keeps the newer version of every entry, so changes to different
   // things on different phones all survive. The API key and the animation choice stay on each phone.
-  const GROUPS = ["log", "moves", "care"], SINGLES = ["profile", "start", "capy", "ask", "asked"];
+  const GROUPS = ["log", "moves", "care", "res", "coin", "own", "tune"], SINGLES = ["profile", "start", "capy", "ask", "asked", "wear", "check"];
   const mine = (k) => SINGLES.includes(k) || GROUPS.includes(k.split(":")[0]);
   function flat() {
     const out = {};
@@ -56,6 +58,8 @@
     if (typeof get("capy") === "string") S.capy = get("capy").slice(0, 20);
     if (typeof get("ask") === "boolean") S.ask = get("ask");
     if (typeof get("asked") === "string") S.asked = get("asked");
+    S.wear = get("wear") && typeof get("wear") === "object" ? get("wear") : null;
+    S.check = get("check") && typeof get("check") === "object" ? get("check") : null;
     for (const g of GROUPS) S[g] = {};
     for (const k in doc) { const i = k.indexOf(":"), g = k.slice(0, i); if (i > 0 && GROUPS.includes(g) && doc[k][1]) S[g][k.slice(i + 1)] = doc[k][1]; }
   }
@@ -65,7 +69,7 @@
   let tab = "home", calWeek = null, step = 0, weeks = [], pace = null;
   function rebuild() {
     pace = P.paces(S.profile);
-    weeks = S.start ? P.build(S.profile, S.start, S.moves, S.care) : [];
+    weeks = S.start ? P.build(S.profile, S.start, S.moves, S.care, S.tune) : [];
   }
   const allSessions = () => weeks.flatMap((w) => w.sessions);
   const find = (id) => allSessions().find((s) => s.id === id);
@@ -75,14 +79,39 @@
 
   // ---------- what she actually ran ----------
   // A synced run belongs to the workout on its day. If a day has several, the longest is the workout.
+  let dayOf = null, dayFor = null;
   function runOn(date) {
-    return S.acts.filter((a) => a.date === date && a.min >= 5).sort((a, b) => b.min - a.min)[0] || null;
+    if (dayFor !== S.acts) { dayFor = S.acts; dayOf = new Map(); for (const a of S.acts) if (a.min >= 5 && (!dayOf.has(a.date) || dayOf.get(a.date).min < a.min)) dayOf.set(a.date, a); }
+    return dayOf.get(date) || null;
   }
   function status(s) {
     const l = S.log[s.id] || {}, act = runOn(s.date);
     if (act) return { done: true, min: act.min, mi: act.mi, hr: act.hr, feel: l.feel, note: l.note, synced: true };
     if (l.done) return { done: true, min: l.min, mi: l.mi, feel: l.feel, note: l.note };
     return { done: false, skipped: !!l.skipped, missed: !l.skipped && s.date < today() };
+  }
+  // What a finished workout asked for, kept as it was that day, so a new race time never rewrites the past.
+  // Synced rep days wait for their laps, so a phone without them cannot overwrite one that has them.
+  function asked(s, act, reps) {
+    const set = P.isReps(s.type) && s.steps.find((x) => x.k === "set");
+    return { a: act ? act.id : "", t: s.type, p: P.target(s, pace), m: s.min, mi: Math.round(P.miles(s, pace) * 10) / 10, ...(set ? { n: set.n, r: reps || [] } : zones() ? { h: zones().easy } : {}) };
+  }
+  const fresh = (s, act) => { const r = S.res[s.id]; return !!r && r.t === s.type && r.a === (act ? act.id : ""); };
+  const resOf = (s) => (fresh(s, runOn(s.date)) ? S.res[s.id] : null);
+  const zones = () => (S.hr ? P.heart(S.hr[0], S.hr[1]) : null);
+  const verdict = (s, st) => (st.done ? P.judge(resOf(s), st) : null);
+  /** Reads the laps of recent rep days from intervals.icu. Says whether anything new came in. */
+  async function getLaps(only) {
+    const soon = P.add(today(), -2), want = allSessions().filter((s) => P.isReps(s.type) && s.date <= today() && (!only || s === only)).map((s) => [s, runOn(s.date)])
+      .filter(([s, act]) => act && (!fresh(s, act) || (s.date >= soon && !S.res[s.id].r.length))).slice(-8);
+    const got = await Promise.all(want.map(async ([s, act]) => {
+      try {
+        const d = await icu(`/activity/${encodeURIComponent(act.id)}/intervals`), reps = P.findReps(d && d.icu_intervals, s, pace);
+        if (fresh(s, act) && !reps.length) return false;
+        S.res[s.id] = asked(s, act, reps); return true;
+      } catch { return false; }
+    }));
+    return got.some(Boolean);
   }
   function runs() {
     const out = S.acts.map((a) => ({ ...a, synced: true }));
@@ -96,6 +125,47 @@
   const sum = (list, k) => list.reduce((t, x) => t + (x[k] || 0), 0);
   const mi1 = (n) => (Math.round(n * 10) / 10).toFixed(1);
   const about = (s) => Math.round(P.miles(s, pace));
+
+  // ---------- coins ----------
+  // Every coin is its own small entry named after the workout or day it came from, so it is
+  // earned once, on whichever phone sees it first. Extra miles never earn anything.
+  const PAY = { run: [20, "Finished your run"], easy: [5, "Kept the easy pace"], pace: [5, "Held your pace on the reps"], lift: [10, "Finished your lift"], rest: [10, "Took your rest day"], care: [20, "Rested while unwell"] };
+  const amounts = (o, k) => Object.values(o).reduce((t, x) => t + (Number(k ? x && x[k] : x) || 0), 0);
+  const earned = () => amounts(S.coin), purse = () => Math.max(0, earned() - amounts(S.own, "c"));
+  /** Records how finished workouts went and pays what is due. Safe to run any time; returns the new coins. */
+  function settle() {
+    if (!S.ready || clash) return [];
+    const t = today(), got = []; let news = false;
+    const pay = (id, kind) => { const k = `${id}-${kind}`; if (!S.coin[k]) { S.coin[k] = PAY[kind][0]; got.push(kind); news = true; } };
+    for (const w of weeks) {
+      if (w.monday > t) break;
+      for (const s of w.sessions) {
+        if (s.date > t) break;
+        const st = status(s), act = runOn(s.date); if (!st.done) continue;
+        if (!fresh(s, act) && !(act && P.isReps(s.type))) { S.res[s.id] = asked(s, act); news = true; }
+        pay(s.id, "run");
+        const v = verdict(s, st); if (v && v.kept) pay(s.id, P.isReps(s.type) ? "pace" : "easy");
+      }
+      for (const x of w.lifts) if (x.date <= t && lifted(x)) pay(x.id, "lift");
+      for (const s of w.off) if (s.date < t) pay(s.id, "care");
+    }
+    // A rest day pays once it is over, if she kept it and has been running that week.
+    for (let d = P.add(t, -14); d < t; d = P.add(d, 1)) {
+      const w = weekOf(d); if (d < S.start || d > P.RACE || !w || runOn(d) || w.sessions.some((s) => s.date === d) || w.off.some((s) => s.date === d)) continue;
+      if (allSessions().some((s) => s.date < d && s.date >= P.add(d, -7) && status(s).done)) pay(d, "rest");
+    }
+    if (news) save();
+    return got;
+  }
+  /** Taking back "done" takes back its coins, unless they are already spent. */
+  function unearn(id) {
+    for (const kind of ["run", "easy", "pace", "lift"]) { const k = `${id}-${kind}`; if (S.coin[k] && purse() >= S.coin[k]) { S.told = Math.max(0, S.told - S.coin[k]); delete S.coin[k]; } }
+  }
+  const COIN = '<svg class="coin" viewBox="0 0 20 20" aria-hidden="true"><circle cx="10" cy="10" r="8.600" fill="#ffd84d" stroke="#8a6200" stroke-width="1.800"/><path d="M10 5.500v9M7 10h6" stroke="#8a6200" stroke-width="2" stroke-linecap="round"/></svg>';
+  const coins = (n) => `<span class="amt">${COIN}<b class="num">${n}</b><span class="sr"> coins</span></span>`;
+  const dressed = (pose, m) => window.Capy(pose, m, S.wear);
+  const CLOTHES = window.Capy.CLOTHES, ownsMedal = () => allSessions().some((s) => s.type === "race" && status(s).done);
+  const owns = (id) => !!S.own[id] || (id === "medal" && ownsMedal());
 
   // ---------- pictures ----------
   const HEIGHT = { easy: 34, race: 66, long: 80, medium: 90, short: 100 };
@@ -158,16 +228,16 @@
     requestAnimationFrame(tick);
   }
   /** Finishing a workout: he jumps up from the bottom with confetti in the three run colours. */
-  function party() {
+  function party(host) {
     if (!moving() || !document.body.animate) return;
     const box = document.createElement("div"); box.className = "party"; box.setAttribute("aria-hidden", "true");
-    box.innerHTML = Array.from({ length: 30 }, (_, i) => `<i style="background:var(--${["easy", "reps", "run"][i % 3]})"></i>`).join("") + `<div>${window.Capy("cheer", 5)}</div>`;
-    document.body.append(box);
+    box.innerHTML = Array.from({ length: 30 }, (_, i) => `<i style="background:var(--${["easy", "reps", "run"][i % 3]})"></i>`).join("") + (host ? "" : `<div>${dressed("cheer", 5)}</div>`);
+    (host || document.body).append(box);
     $$("i", box).forEach((el, i) => { const x = (Math.random() - 0.5) * Math.min(innerWidth, 620), y = 180 + Math.random() * 260, turn = Math.random() * 900 - 450;
       el.animate([{ transform: "translate(0,0)", opacity: 1 }, { transform: `translate(${x * 0.75}px,${-y}px) rotate(${turn * 0.6}deg)`, opacity: 1, offset: 0.4, easing: "cubic-bezier(.4,0,.7,1)" }, { transform: `translate(${x}px,220px) rotate(${turn}deg)`, opacity: 1 }], { duration: 1700 + Math.random() * 500, delay: 140 + (i % 5) * 25, easing: "cubic-bezier(.1,.7,.3,1)", fill: "both" }); });
+    setTimeout(() => box.remove(), 2700); if (host) return;
     const down = "translateY(calc(100% + 160px))";
     box.lastChild.animate([{ transform: down }, { transform: "none", offset: 0.18, easing: "linear" }, { transform: "none", offset: 0.86, easing: "cubic-bezier(.4,0,.7,1)" }, { transform: down }], { duration: 2500, easing: "cubic-bezier(.34,1.3,.64,1)", fill: "both" });
-    setTimeout(() => box.remove(), 2700);
   }
 
   // ---------- the capybara ----------
@@ -197,12 +267,19 @@
       reps: "Rep day! Quick feet, calm face.", easy: S.care[t] ? "Nice and gentle today. I will match your pace." : "Easy day. Slow enough to tell me a story.", longrun: "Long run! I packed snacks. Did you?", race: "Race day! See you in Central Park." }[pose];
     const lines = (pose === "sleep" || (pose === "cheer" && left >= 0) ? [daily, weekly] : [weekly, daily]).concat(m < 2 ? "I miss our runs. One easy one and I am all smiles." : "Every run or lift you finish cheers me up. Being ill never makes me sad.");
     return `<div class="perch"><div class="say"><p id="line" aria-live="polite">${lines[talk % lines.length]}</p><span class="mood">${hearts(m)}</span></div>
-      <button type="button" class="pet" data-act="pet" data-lines="${esc(JSON.stringify(lines))}" aria-label="Pet ${esc(S.capy)}">${window.Capy(pose, m)}<svg class="love" viewBox="0 0 16 16" aria-hidden="true"><path d="${HEART}" fill="#f0506e"/></svg></button></div>`;
+      <button type="button" class="pet" data-act="pet" data-lines="${esc(JSON.stringify(lines))}" aria-label="Pet ${esc(S.capy)}">${dressed(pose, m)}<svg class="love" viewBox="0 0 16 16" aria-hidden="true"><path d="${HEART}" fill="#f0506e"/></svg></button></div>`;
+  }
+
+  /** At most one card above him, so Home stays calm. */
+  function top1(left) {
+    const still = `${less.matches && S.motion === "auto" ? `<div class="msg row apart still"><p>Your phone is set to reduce motion, so ${esc(S.capy)} is holding still.</p><div class="row"><button class="go" type="button" data-act="motion" data-v="on">Let him move</button><button type="button" data-act="motion" data-v="off">Keep it calm</button></div></div>` : ""}`; if (still) return still;
+    const c = left < 0 ? "" : coach(); if (c) return c;
+    return `${earned() > S.told ? `<div class="msg row apart"><p><b>+${earned() - S.told} coins.</b> ${S.told || Object.keys(S.own).length ? `${esc(S.capy)} is proud of you.` : `Spend them on something for ${esc(S.capy)} to wear.`}</p><div class="row"><button class="go" type="button" data-act="toshop">Visit the shop</button><button type="button" data-act="nice">Nice</button></div></div>` : ""}`;
   }
 
   // ---------- home: how far to go, today in one line, her numbers ----------
   function home() {
-    const t = today(), left = P.between(t, P.RACE), w = weekOf(t), n = w && w.kind === "block" ? w.n : left < 0 ? 18 : 0, list = runs();
+    const t = today(), left = P.between(t, P.RACE), w = weekOf(t), n = w && w.kind === "block" ? w.n : left < 0 ? 18 : 0, list = runs().filter((r) => r.date >= S.start);
     const s = w && w.sessions.find((x) => x.date === t), st = s && status(s), x = w && w.lifts.find((q) => q.date === t);
     const big = left > 14 ? dial(n, Math.ceil(left / 7), "weeks to go") : left > 0 ? dial(n, left, left === 1 ? "day to go" : "days to go") : dial(n, left ? "Done" : "Today", left ? "26.2 miles" : "race day");
     const next = allSessions().find((q) => q.date > t);
@@ -210,24 +287,27 @@
       : s ? `<h2>Today</h2><strong class="word">${st.done ? "Done" : CALL[s.type]}</strong><p class="what">${esc(s.title)}</p><p>${esc(s.why)}</p>`
       : `<h2>Today</h2><strong class="word">Rest</strong><p>${S.care[t] ? "Rest until you feel better." : "Rest is when your body gets stronger."}</p>${next ? `<p class="dim">${fmt(next.date, { weekday: "long" })}: ${esc(next.title)}</p>` : ""}`;
     const longest = list.reduce((m, r) => Math.max(m, r.mi || 0), 0);
-    return `<div class="wrap">${less.matches && S.motion === "auto" ? `<div class="msg row apart still"><p>Your phone is set to reduce motion, so ${esc(S.capy)} is holding still.</p><div class="row"><button class="go" type="button" data-act="motion" data-v="on">Let him move</button><button type="button" data-act="motion" data-v="off">Keep it calm</button></div></div>` : ""}<div class="hometop">${head("New York City Marathon", `Sunday, November 7, 2027${left >= 0 && w ? `. ${where(w)}.` : ""}`)}${capybara(s, st, x, w, left)}</div>
+    return `<div class="wrap">${top1(left)}<div class="hometop"><div class="stack">${head("New York City Marathon", `Sunday, November 7, 2027${left >= 0 && w ? `. ${where(w)}.` : ""}`)}<div><button type="button" class="topurse" data-tab="shop">${coins(purse())}<span>${esc(S.capy)}'s shop</span></button></div></div>${capybara(s, st, x, w, left)}</div>
       <div class="top"><section class="card far">${big}<p>${left < 0 ? "All 18 weeks are behind you." : n ? esc(w.say) : `Base weeks for now. Your 18-week block starts ${fmt(P.BLOCK_START, { month: "long", day: "numeric" })}.`}</p></section>
         <section class="card day1${s ? " neon" : ""}"${s ? ` style="--c:${own(s)}"` : ""}>${day}${left < 0 ? "" : `<div class="row foot"><button class="go" type="button" data-tab="today">See today</button>${x ? `<span class="with">${ICON}${lifted(x) ? "Lifting done" : "Lifting too"}</span>` : ""}</div>`}</section></div>
+      <div class="two">${factCard()}${bestCard() || road2(list, t)}</div>
       <section class="card"><h2>Your numbers</h2><dl class="nums">
-        ${stat("Marathon estimate", `${P.hmm(pace.finish[0])}–${P.hmm(pace.finish[1])}`)}
+        ${stat("Marathon estimate today", `${P.hmm(pace.finish[0])}–${P.hmm(pace.finish[1])}`)}
         ${stat({ "5k": "Your 5K", "10k": "Your 10K", half: "Your half marathon", full: "Your marathon" }[S.profile.raceDist], hms(S.profile.raceSec))}
         ${stat("Longest run", longest ? mi1(longest) : "0", "mi")}
         ${stat("Miles so far", Math.round(sum(list, "mi")), "mi")}
         ${stat("Runs done", list.length)}
         ${stat("Lifts done", allLifts().filter(lifted).length)}</dl></section>
-      <div class="two"><section class="card"><h2>Every week to race day</h2>${road(list, t)}</section>
+      <div class="two">${bestCard() ? road2(list, t) : heartCard()}
         <section class="card"><h2>Your paces</h2><ul class="paces">
           <li style="--c:var(--easy)"><span>Easy</span><b class="num">${P.paceText(pace.easy)}</b></li>
           <li style="--c:var(--reps)"><span>Reps</span><b class="num">${P.mmss(pace.short[0])}–${P.mmss(pace.long[1])}</b></li>
           <li style="--c:var(--run)"><span>Long run</span><b class="num">${P.paceText(pace.easy)}</b></li>
-          <li style="--c:var(--race)"><span>Race day</span><b class="num">${P.paceText(pace.race)}</b></li></ul><p class="dim small">Minutes per mile, worked out from your race time.</p></section></div>
+          <li style="--c:var(--race)"><span>Race day</span><b class="num">${P.paceText(pace.race)}</b></li></ul><p class="dim small">Minutes per mile, from your race time${S.profile.fit > 0 ? " and eased to fit you today" : S.profile.fit < 0 ? " and how much fitter you are now" : ""}.${zones() ? ` Easy runs under about ${zones().easy} bpm, reps ${zones().reps.join("–")} bpm.` : ""}</p></section></div>
       ${S.icuKey ? "" : connect()}</div>`;
   }
+  const road2 = (list, t) => `<section class="card"><h2>Every week to race day</h2>${road(list, t)}</section>`;
+  const heartCard = () => { const z = zones(); return `<section class="card"><h2>Heart rate guide</h2>${z ? `<ul class="paces"><li style="--c:var(--easy)"><span>Easy and long runs</span><b class="num">under ${z.easy}</b></li><li style="--c:var(--reps)"><span>Reps</span><b class="num">${z.reps.join("–")}</b></li></ul><p class="dim small">Beats per minute, from the heart rate settings in intervals.icu.</p>` : `<p>Easy runs: you can talk in full sentences. Reps: a short sentence at a time.</p>${S.icuKey ? "" : `<p class="dim">Connect intervals.icu to see your own numbers here.</p>`}`}</section>`; };
   const hms = (q) => `${q >= 3600 ? Math.floor(q / 3600) + ":" : ""}${q >= 3600 ? String(Math.floor(q % 3600 / 60)).padStart(2, "0") : Math.floor(q / 60)}:${String(Math.round(q % 60)).padStart(2, "0")}`;
   const connect = () => `<div class="msg row apart"><p>Connect intervals.icu and your runs log themselves.</p><button type="button" data-act="connect">Connect</button></div>`;
   /** One bar a week from her first week to the race: the plan behind, what she ran in front. */
@@ -266,6 +346,7 @@
     return `<div class="wrap">${head(fmt(t, { weekday: "long", month: "long", day: "numeric" }), where(w))}
         ${toning() ? `<div class="msg row apart"><p><b>${S.care[t] === "rest" ? "You are resting." : S.care[t] ? "Today is toned down." : "Your next days are toned down."}</b> ${careEnd()}</p><button type="button" data-act="better">${S.care[t] === "rest" ? "I feel better" : "Back to the full plan"}</button></div>`
         : S.ask && S.asked !== t && !(st && st.done) ? `<div class="msg row apart"><p><b>How do you feel today?</b></p><div class="row"><button type="button" data-act="good">Good</button><button type="button" data-act="unwell">Not great</button></div></div>` : ""}
+        ${unrated() ? coach() : ""}
         ${tooHard ? `<div class="msg stack"><p><b>Your last two rep days felt too hard.</b> Reps should feel controlled, so let's slow them by 10 seconds a mile.</p><div class="row"><button class="go" type="button" data-act="slow" data-id="${lastReps[1].id}">Slow my reps</button><button type="button" data-act="noslow" data-id="${lastReps[1].id}">Keep them</button></div></div>` : ""}
         <div class="ov">${main}<div class="sidecol">
           ${lift ? `<section class="card"><h2>Then lift</h2>${liftRow(lift)}<p>${esc(lift.why)} ${s ? "Run first, then lift a few hours later if you can." : ""}</p></section>` : ""}
@@ -299,7 +380,7 @@
       <div class="row"><button class="go">Change my plan</button></div></form>`;
     const f = $("#careform", sheet), val = (n) => $(`[name=${n}]:checked`, f).value;
     const preview = () => {
-      const { care, from } = toned(val("how"), val("span")), before = P.build(S.profile, S.start, S.moves), after = P.build(S.profile, S.start, S.moves, care);
+      const { care, from } = toned(val("how"), val("span")), before = P.build(S.profile, S.start, S.moves, {}, S.tune), after = P.build(S.profile, S.start, S.moves, care, S.tune);
       const rows = before.flatMap((w) => [...w.sessions, ...w.lifts]).filter((x) => x.date >= from && care[x.date] && x.type !== "race").sort((q, z) => (q.date < z.date ? -1 : 1)).map((x) => {
         const now = after.flatMap((w) => [...w.sessions, ...w.lifts]).find((q) => q.id === x.id), nm = x.type === "lift" ? "lifting" : x.title;
         return `<li><b>${wd(x.date)} ${P.day(x.date).getDate()}</b><span>${now ? (x.type === "lift" ? "Light lifting" : `${esc(now.title)}, not ${esc(nm)}`) : `Rest, no ${esc(nm)}`}</span></li>`;
@@ -384,6 +465,7 @@
   }
 
   // ---------- log ----------
+  let logYear = "", logMany = 30;
   function log() {
     const list = runs(), cur = P.monday(today());
     const past = weeks.filter((w) => w.monday <= cur).slice(-8).reverse();
@@ -393,9 +475,11 @@
     });
     const last4 = list.filter((r) => r.date > P.add(today(), -28));
     const FEEL = { easy: "Felt easy", right: "Felt right", hard: "Too hard" };
-    const items = list.slice(0, 60).map((r) => {
-      const s = allSessions().find((x) => x.date === r.date), main = s && (r.sid === s.id || runOn(r.date) === S.acts.find((a) => a.id === r.id)), l = main ? S.log[s.id] || {} : {};
-      const inner = `<span class="d">${wd(r.date)}<span>${md(r.date)}</span></span><span class="t"><b>${esc(main ? s.title : r.name || "Run")}</b><span class="small dim">${esc([r.min ? P.durText(Math.round(r.min)) : "", r.mi && r.min ? `${P.mmss(r.min * 60 / r.mi)} per mile` : "", r.hr ? `${Math.round(r.hr)} bpm` : "", l.feel ? FEEL[l.feel] : ""].filter(Boolean).join(", "))}</span>${l.note ? `<span class="small" style="display:block">${esc(l.note)}</span>` : ""}</span>${main ? bars(s, true) : "<span></span>"}<span class="s ok">${r.mi ? mi1(r.mi) + " mi" : ""}</span>`;
+    const years = [...new Set(list.map((r) => r.date.slice(0, 4)))].sort().reverse(), y = years.includes(logYear) ? logYear : years[0], inYear = list.filter((r) => r.date.startsWith(y || "x"));
+    const months = [...Array(12)].map((_, m) => sum(inYear.filter((r) => +r.date.slice(5, 7) === m + 1), "mi")), high = Math.max(1, ...months);
+    const items = inYear.slice(0, logMany).map((r) => {
+      const s = allSessions().find((x) => x.date === r.date), main = s && (r.sid === s.id || runOn(r.date) === S.acts.find((a) => a.id === r.id)), l = main ? S.log[s.id] || {} : {}, v = main && verdict(s, status(s));
+      const inner = `<span class="d">${wd(r.date)}<span>${md(r.date)}</span></span><span class="t"><b>${esc(main ? s.title : r.name || "Run")}</b>${v ? `<span class="small" style="display:block;color:${own(s)}">${v.head}</span>` : ""}<span class="small dim">${esc([r.min ? P.durText(Math.round(r.min)) : "", r.mi && r.min ? `${P.mmss(r.min * 60 / r.mi)} per mile` : "", r.hr ? `${Math.round(r.hr)} bpm` : "", l.feel ? FEEL[l.feel] : ""].filter(Boolean).join(", "))}</span>${l.note ? `<span class="small" style="display:block">${esc(l.note)}</span>` : ""}</span>${main ? bars(s, true) : "<span></span>"}<span class="s ok">${r.mi ? mi1(r.mi) + " mi" : ""}</span>`;
       return main ? `<button type="button" class="day" data-open="${s.id}">${inner}</button>` : `<div class="day">${inner}</div>`;
     }).join("");
     return `<div class="wrap">${head("Log", "What you have done so far")}<section class="card">${S.icuKey ? syncRow() : `<p>Open any workout and mark it done, or connect intervals.icu and it fills in by itself.</p><div><button type="button" data-act="connect">Connect intervals.icu</button></div>`}</section>
@@ -403,7 +487,10 @@
       <section class="card"><h2>Weeks against the plan</h2><div class="hist">${rows.map(({ w, mi, plan }) => {
         const by = [...Array(7)].map((_, k) => sum(list.filter((r) => r.date === P.add(w.monday, k)), "min")), hi = Math.max(1, ...by);
         return `<div><span>${md(w.monday)}</span><span class="bar"><i style="width:${Math.min(100, plan ? mi / plan * 100 : 0)}%"></i></span><span>${mi1(mi)} of ${Math.round(plan)} mi</span><span class="days" aria-hidden="true">${by.map((m, k) => { const x = w.sessions.find((q) => q.date === P.add(w.monday, k)); return `<i style="height:${m ? Math.max(14, m / hi * 100) : 6}%${m && x ? `;background:${own(x)}` : ""}"></i>`; }).join("")}</span></div>`; }).join("")}</div></section>
-      <section class="card"><h2>Every run</h2>${items ? `<div class="week">${items}</div>` : `<p class="dim">Your first run will show up here.</p>`}</section></div>`;
+      <section class="card"><h2>All your running</h2>${years.length > 1 ? `<div class="row years">${years.map((q) => `<button type="button" data-act="year" data-y="${q}" aria-pressed="${q === y}">${q}</button>`).join("")}</div>` : ""}
+          ${y ? `<dl class="nums four">${stat("Runs", inYear.length)}${stat("Miles", Math.round(sum(inYear, "mi")).toLocaleString("en-US"))}${stat("Time", P.durText(Math.round(sum(inYear, "min"))))}${stat("Longest", mi1(inYear.reduce((m, r) => Math.max(m, r.mi || 0), 0)), "mi")}</dl>
+          <div class="months" role="img" aria-label="Miles each month of ${y}: ${months.map((m) => Math.round(m)).join(", ")}">${months.map((m, k) => `<div><span class="small">${m >= 0.5 ? Math.round(m) : ""}</span><i style="height:${m ? Math.max(3, m / high * 100) : 1}%"></i><span class="small dim">${"JFMAMJJASOND"[k]}</span></div>`).join("")}</div>` : ""}</section>
+        <section class="card"><h2>${years.length > 1 ? `Every run in ${y}` : "Every run"}</h2>${items ? `<div class="week">${items}</div>${inYear.length > logMany ? `<div><button type="button" data-act="more">Show more</button></div>` : ""}` : `<p class="dim">Your first run will show up here.</p>`}</section></div>`;
   }
 
   // ---------- one workout ----------
@@ -444,6 +531,181 @@
     if (m) m.onchange = () => { if (id === "lift-" + m.value) delete S.moves[id]; else S.moves[id] = m.value; save(); rebuild(); shut(); draw(); toast(`Moved to ${fmt(m.value, { weekday: "long" })}.`); };
     show();
   }
+  /** Right after she marks something done: him, what he says, and the coins it earned. */
+  function hooray(s, got, next) {
+    const v = s.type === "lift" ? null : verdict(s, status(s));
+    const say = s.type === "race" ? "We did it! Every single mile." : s.eased ? "Taking it gently was the smart call." : s.type === "lift" ? "Heavy things, picked up. Heavy things, put down." : v && v.kept ? (P.isReps(s.type) ? "Smooth and steady. Lovely reps." : "You kept it easy the whole way. My favorite kind of day.") : "Another one done. I am so proud of you.";
+    S.told = earned(); write(); if (tab === "home") draw();
+    sheet.innerHTML = `<div class="sheet hooray"><div class="pose">${dressed("cheer", 5)}</div><h2 id="sheet-title" class="big">${s.type === "lift" ? "Lift done" : s.type === "race" ? "You ran New York" : "Run done"}</h2><p>${say}</p>${next ? `<p class="msg">${esc(next)}</p>` : ""}
+      ${got.length ? `<div class="purse big2">${coins("+" + got.reduce((t, k) => t + PAY[k][0], 0))}</div><ul class="earn">${got.map((k) => `<li><span>${PAY[k][1]}</span>${coins(PAY[k][0])}</li>`).join("")}</ul>` : ""}
+      <div class="row"><button class="go" type="button" data-act="toshop">Visit the shop</button><button type="button" data-close>Done</button></div></div>`;
+    show(); party($(".sheet", sheet));
+  }
+
+  // ---------- the coach: check-in, how it felt, faster paces ----------
+  /** She said how a run felt. Changes the next rep days if it should, and says what happens next. */
+  function adapt(s) {
+    const st = status(s), t = today(); if (!st.done || !st.feel || s.type === "race" || s.date < P.add(t, -7)) return "";
+    if (!P.isReps(s.type)) return st.feel === "hard" ? "Easy runs should not feel hard. Go slower next time, and tone the week down if you are tired." : "";
+    const key = P.add(s.date, 1), reps = () => allSessions().filter((x) => P.isReps(x.type)), next = () => reps().find((x) => x.date > s.date && !status(x).done), was = next();
+    if (Object.keys(S.tune).some((d) => d > key)) return "";
+    delete S.tune[key];
+    const now = P.levelOn(S.tune, s.date), r = resOf(s), v = verdict(s, st), fast = r && r.r ? r.r.filter(([x]) => P.repIs(x, r.p) === "fast").length : 0;
+    let to = now, note = "";
+    if (st.feel === "hard") { if (fast * 2 >= (r && r.r && r.r.length ? r.r.length : 1e9)) note = "You ran most reps faster than planned, which is why it felt hard. Same workout next time, at the slower pace."; else to = Math.max(-2, now - 1); }
+    if (st.feel === "easy") {
+      const last = reps().filter((x) => x.date < s.date && status(x).done).at(-1), kept = (x) => { const q = verdict(x, status(x)); return !q || q.kept; };
+      const twice = last && status(last).feel === "easy" && last.date >= P.add(s.date, -14) && !Object.keys(S.tune).some((d) => d > last.date && d <= s.date);
+      if (now < 0) to = now + 1; else if (twice && kept(s) && kept(last)) to = Math.min(2, now + 1); else note = "If the next rep day feels easy too, you get one more rep.";
+    }
+    if (to !== now) S.tune[key] = { n: to, s: s.id };
+    rebuild(); const is = next();
+    if (is && was && is.title !== was.title) return `${fmt(is.date, { weekday: "long" })} is now ${is.title}, not ${was.title}.`;
+    return note || (to < now ? "Your next rep day stays the same, and the ones after it get a little shorter." : to > now ? "Your next shorter rep day gets one more rep." : st.feel === "right" ? "Just right. The plan stays as it is." : "");
+  }
+  /** The newest finished run from the last two days that she has not rated. */
+  const unrated = () => { const t = today(); return allSessions().filter((s) => s.date <= t && s.date >= P.add(t, -2) && s.type !== "race" && status(s).done && !status(s).feel && !(S.log[s.id] || {}).noask).at(-1); };
+  /** Heartbeats per mile on her steady runs since the paces last changed. */
+  function steady() {
+    const from = S.profile.fitAt || P.add(S.start, -28);
+    return S.acts.filter((a) => { if (!(a.date >= from && a.hr > 90 && a.mi > 2 && a.min >= 25)) return false; const s = allSessions().find((x) => x.date === a.date), q = a.min * 60 / a.mi; return s ? !P.isReps(s.type) && !s.racePart && s.type !== "race" && runOn(a.date) === a : q >= pace.easy[0] - 20; })
+      .sort((x, y) => (x.date < y.date ? -1 : 1)).map((a) => ({ date: a.date, beats: a.hr * a.min / a.mi }));
+  }
+  const halfOf = (dist, sec) => P.raceTime(sec, P.DIST[dist], P.DIST.half);
+  /** A reason to make her paces faster, or null. A new race beats heart rate as evidence. */
+  function faster() {
+    const t = today(), f = S.profile, at = f.fitAt || S.start; if ((S.check && S.check.no >= P.add(t, -14)) || toning()) return null;
+    const cur = halfOf(f.raceDist, f.raceSec) * (1 + (f.fit || 0) / 100);
+    for (const a of S.acts) if (a.race && a.mi && a.date >= at && a.date >= P.add(t, -60)) for (const d of ["5k", "10k", "half", "full"]) {
+      if (Math.abs(a.mi / P.DIST[d] - 1) > 0.03) continue; const sec = Math.round(a.min * 60); if (sec / P.DIST[d] > 240 && halfOf(d, sec) < cur * 0.995) return { race: d, sec, to: { ...f, raceDist: d, raceSec: sec, fit: 0, repAdj: 0, fitAt: t }, say: `You raced a ${hms(sec)} ${{ "5k": "5K", "10k": "10K", half: "half", full: "marathon" }[d]}. That is faster than your plan expects.` };
+    }
+    const hard = allSessions().filter((x) => P.isReps(x.type) && x.date <= t && status(x).done && status(x).feel).slice(-2).some((x) => status(x).feel === "hard");
+    const p = hard ? null : P.progress(steady());
+    return p && p.step ? { to: { ...f, fit: Math.max(-10, Math.round(((f.fit || 0) - p.step) * 10) / 10), fitAt: t }, say: `Your heart now beats about ${p.now.toLocaleString("en-US")} times a mile on easy and long runs, down from ${p.was.toLocaleString("en-US")}. You are getting fitter.` } : null;
+  }
+  const change = (to) => { const q = P.paces(to), row = (n, x, y) => `<tr><th scope="row">${n}</th><td>${x}</td><td>${y}</td></tr>`;
+    return `<table class="vs"><thead><tr><td></td><th scope="col">Now</th><th scope="col">New</th></tr></thead><tbody>${row("Easy", P.paceText(pace.easy), P.paceText(q.easy))}${row("Short reps", P.paceText(pace.short), P.paceText(q.short))}${row("Long reps", P.paceText(pace.long), P.paceText(q.long))}</tbody></table>`; };
+  function openFaster() {
+    const f = faster(); if (!f) return;
+    sheet.innerHTML = `<div class="sheet"><div class="row apart"><h2 id="sheet-title" class="big">You earned faster paces</h2><button class="quiet" type="button" data-close>Close</button></div><p>${f.say}</p>${change(f.to)}<p class="dim">A small step, so your rep days stay controlled. Minutes per mile.</p><div class="row"><button class="go" type="button" data-act="faster">Use the new paces</button><button type="button" data-act="notyet">Not yet</button></div></div>`;
+    show();
+  }
+  /** One card at the top of Home and Today, for the thing that matters most right now. */
+  function coach() {
+    const s = unrated();
+    if (s) return `<div class="msg row apart"><p><b>How did ${s.date === today() ? "today's" : fmt(s.date, { weekday: "long" }) + "'s"} ${esc(s.title)} feel?</b> Your answer shapes the next ones.</p><div class="row">${[["easy", "Easy"], ["right", "Right"], ["hard", "Too hard"]].map(([v, n]) => `<button type="button" data-feel="${v}" data-id="${s.id}">${n}</button>`).join("")}<button class="quiet" type="button" data-act="noask" data-id="${s.id}">Skip</button></div></div>`;
+    if (S.icuKey && !S.check) return `<div class="msg row apart"><p><b>Let's check your paces.</b> Five quick questions, so the plan fits where you are now.</p><button class="go" type="button" data-act="check">Start</button></div>`;
+    const f = faster();
+    return f ? `<div class="msg row apart"><p><b>You earned faster paces.</b> ${f.say}</p><button class="go" type="button" data-act="seefaster">See them</button></div>` : "";
+  }
+  /** What her history already says, to fill in the check-in for her. */
+  function guess() {
+    const t = today(), past = S.acts.filter((a) => a.date <= t && a.date >= P.add(t, -120)), in_ = (d) => past.filter((a) => a.date >= P.add(t, -d)), gap = S.acts.length ? Math.min(...S.acts.map((a) => (a.date <= t ? P.between(a.date, t) : 1e4))) : null;
+    const long = in_(28).reduce((m, a) => Math.max(m, a.min), 0), half = S.best.half && S.best.half[1] ? P.between(S.best.half[1], t) : null;
+    return { gap, off: gap === null ? "" : in_(28).length >= 6 ? "now" : in_(45).length >= 4 ? "month" : gap <= 90 ? "quarter" : "long", long: gap === null ? "" : long >= 75 ? "75" : long >= 55 ? "60" : long >= 35 ? "40" : "20", age: half === null || S.profile.raceDist !== "half" ? "" : half <= 183 ? "new" : half <= 548 ? "year" : "old" };
+  }
+  function openCheck() {
+    const g = guess(), saved = S.check && S.check.q, val = (k, d) => (saved && saved[k]) || g[k] || d;
+    const ask = (name, legend, list, v, tall) => `<fieldset><legend>${legend}</legend><div class="pick${tall ? " tall" : ""}">${list.map(([x, n]) => `<label><input type="radio" name="${name}" value="${x}" ${x === v ? "checked" : ""}><span>${n}</span></label>`).join("")}</div></fieldset>`;
+    const race = { "5k": "5K", "10k": "10K", half: "half marathon", full: "marathon" }[S.profile.raceDist], plain = P.paces({ ...S.profile, fit: 0, repAdj: 0 });
+    sheet.innerHTML = `<form class="sheet" id="checkform"><div class="row apart"><h2 id="sheet-title" class="big">Where are you now?</h2><button class="quiet" type="button" data-close>Later</button></div>
+      <p>${g.gap === null ? "Your paces come from an older race. These questions fit them to today." : g.gap > 21 ? `Your last run was ${plural(Math.round(g.gap / 7), "week")} ago, and that is fine. Your fitness comes back faster than you built it.` : `I looked at your last ${S.acts.length.toLocaleString("en-US")} runs and filled in what I could.`}</p>
+      ${ask("off", "How has your running been?", [["now", "Running every week"], ["month", "A few weeks off or on and off"], ["quarter", "One to three months off"], ["long", "More than three months off"]], val("off", "now"), true)}
+      ${ask("age", `When did you run your ${hms(S.profile.raceSec)} ${race}?`, [["new", "Last 6 months"], ["year", "6 to 18 months ago"], ["old", "Longer ago"]], val("age", "year"))}
+      ${ask("long", "How long could you run comfortably this week?", [["20", "20 to 30 min"], ["40", "About 45 min"], ["60", "About an hour"], ["75", "75 min or more"]], val("long", "40"))}
+      ${ask("easy", `How does ${P.paceText(plain.easy)} per mile sound for an easy, chatty run?`, [["fast", "Too slow"], ["right", "About right"], ["slow", "Too fast"], ["unsure", "Not sure"]], val("easy", "unsure"))}
+      ${ask("pain", "Anything hurting?", [["no", "No"], ["some", "A little sore"], ["yes", "Pain that changes how I run"]], val("pain", "no"))}
+      <div class="row"><button class="go">See my paces</button></div></form>`;
+    $("#checkform", sheet).onsubmit = (e) => {
+      e.preventDefault(); const q = Object.fromEntries(new FormData(e.target)), r = P.checkin(q), to = { ...S.profile, fit: r.fit, fitAt: today(), level: r.level, repAdj: 0 };
+      const lead = !r.fit ? "Your race paces still fit you." : `Start about ${plural(Math.round(pace.easy[0] * 0 + P.paces(to).easy[0] - plain.easy[0]), "second")} a mile slower than your race suggests. As you get fitter, the app offers faster ones.`;
+      const wk = P.build(to, S.start, S.moves, S.care, S.tune).flatMap((w) => w.sessions).find((s) => s.date >= today() && s.type === "longrun" && !s.eased);
+      sheet.innerHTML = `<div class="sheet"><div class="row apart"><h2 id="sheet-title" class="big">Your paces for now</h2><button class="quiet" type="button" data-close>Close</button></div><p>${lead}</p>${change(to)}
+        ${wk ? `<p>Your next long run is <b>${P.durText(wk.min)}</b>, and it builds from there.</p>` : ""}${zones() ? `<p>Keep easy runs under about <b>${zones().easy} bpm</b>, and reps around <b>${zones().reps.join("–")} bpm</b>.</p>` : ""}
+        ${q.pain === "yes" ? `<p class="msg bad">Pain that changes how you run needs rest and a physio or doctor before you start rep days. Tap Not feeling well on the Today page to rest.</p>` : ""}
+        <div class="row"><button class="go" type="button" id="usepace">Use these</button><button type="button" id="keeppace">Keep my old paces</button></div></div>`;
+      const end = (p, say) => { S.check = { on: today(), q }; S.profile = p; save(); rebuild(); shut(); draw(); toast(say + (S.icuKey ? " Send your workouts to your watch again to update them." : "")); };
+      $("#usepace", sheet).onclick = () => end(to, "Your plan fits today now."); $("#keeppace", sheet).onclick = () => { S.check = { on: today(), q }; save(); shut(); draw(); toast("Kept. You can check again in Settings."); };
+      show();
+    };
+    show();
+  }
+
+  // ---------- fun facts, all from her own runs ----------
+  let factAt = null;
+  const TRIPS = [[95, "Philadelphia"], [215, "Boston"], [225, "Washington, DC"], [370, "Pittsburgh"], [790, "Chicago"], [1280, "Miami"], [1780, "Denver"], [2790, "Los Angeles"]];
+  function facts() {
+    const t = today(), all = runs().filter((r) => r.date <= t), out = [], add = (big, say) => out.push([big, say]); if (!all.length) return [["Day one", "Your first run is the one that starts everything. New York is waiting."]];
+    const miles = sum(all, "mi"), long = all.reduce((m, r) => ((r.mi || 0) > (m.mi || 0) ? r : m), {}), nice = (d) => fmt(d, { month: "long", day: "numeric", year: "numeric" }), num = (n) => Math.round(n).toLocaleString("en-US");
+    for (const [k, n] of RACES) if (S.best[k] && S.best[k][1] >= S.start) add(hms(S.best[k][0]), `A new best ${n === "Mile" ? "mile" : n === "5K" || n === "10K" ? n : n.toLowerCase()}, run on ${nice(S.best[k][1])}. Look at you.`);
+    const trip = TRIPS.filter(([m]) => m <= miles).at(-1), soon = TRIPS.find(([m]) => m > miles);
+    if (trip) add(`${num(miles)} miles`, `That is ${miles > trip[0] * 1.15 ? "past" : "about"} New York to ${trip[1]}, on your own two feet.`); else if (soon && miles >= 5) add(`${num(miles)} miles`, `${num(soon[0] - miles)} more and you could have run from New York to ${soon[1]}.`);
+    if (miles >= 12) add(`${num(miles / 6.1)} laps`, "of Central Park. That is what your miles add up to.");
+    if (long.mi >= 3) add(`${mi1(long.mi)} miles`, long.mi >= 26 ? "Your longest run is a whole marathon. You know the way." : `Your longest run, on ${nice(long.date)}. That is ${Math.round(long.mi / 26.22 * 100)}% of a marathon already.`);
+    const halves = S.acts.filter((r) => r.mi >= 13 && r.mi <= 14).length; if (halves) add(plural(halves, "half marathon"), halves > 1 ? "You have covered that distance before, more than once. New York is just two in a row." : "You have already covered that distance. New York is just two in a row.");
+    const by = (f) => { const m = new Map(); for (const r of all) { const k = f(r); m.set(k, (m.get(k) || 0) + (r.mi || 0)); } return [...m].sort((x, y) => y[1] - x[1])[0]; };
+    const wk = by((r) => P.monday(r.date)), mo = by((r) => r.date.slice(0, 7)); if (wk && wk[1] >= 5 && all.length > 5) add(`${mi1(wk[1])} miles`, `Your biggest week, starting ${nice(wk[0])}.`); if (mo && mo[1] >= 20 && all.length > 10) add(`${num(mo[1])} miles`, `Your biggest month was ${fmt(mo[0] + "-01", { month: "long", year: "numeric" })}.`);
+    const hours = sum(all, "min") / 60; if (hours >= 10) add(`${num(hours)} hours`, "of running. Every one of them comes with you to the start line.");
+    const beats = all.reduce((q, r) => q + (r.hr ? r.hr * r.min : 0), 0); if (beats > 2e5) add(`${beats >= 1e6 ? (beats / 1e6).toFixed(1) + " million" : num(beats)} beats`, "That is how many times your heart has beaten while you ran.");
+    const timed = S.acts.filter((r) => r.h); if (timed.length >= 10) { const early = timed.filter((r) => r.h < 10).length / timed.length, late = timed.filter((r) => r.h >= 17).length / timed.length; if (early > 0.5) add(`${Math.round(early * 100)}%`, "of your runs start before 10 in the morning. New York starts in the morning too."); else if (late > 0.5) add(`${Math.round(late * 100)}%`, "of your runs start after 5 in the evening. Practise a few mornings before New York."); }
+    const p = P.progress(steady()); if (p && p.gain > 0.01) add(`${num(p.was - p.now)} fewer beats`, "Your heart works that much less for every mile than when you started.");
+    const plan = allSessions().filter((s) => s.date < t && s.type !== "race"), did = plan.filter((s) => status(s).done).length; if (did >= 3 && did / plan.length >= 0.7) add(`${Math.round(did / plan.length * 100)}%`, `of your planned runs are done. ${did / plan.length > 0.9 ? "That is remarkable." : "That is what gets people to the finish."}`);
+    let row = 0; for (let m = P.add(P.monday(t), -7); all.some((r) => P.monday(r.date) === m); m = P.add(m, -7)) row++; if (row >= 3) add(`${row} weeks`, "in a row with a run in them. Keep it rolling.");
+    const left = allSessions().filter((s) => s.date > t && s.type === "longrun").length; if (left) add(plural(left, "long run"), "between you and New York. One at a time.");
+    return out;
+  }
+  const factCard = () => { const f = facts(); if (factAt === null) factAt = f[0][1].includes("Look at you") ? 0 : P.between("2026-01-01", today()); const [big, say] = f[factAt % f.length];
+    return `<section class="card fact"><h2>Did you know?</h2><div class="stack" id="fact" aria-live="polite"><p class="num">${big}</p><p>${say}</p></div>${f.length > 1 ? `<div class="foot"><button type="button" data-act="fact">Another one</button></div>` : ""}</section>`; };
+  const bestCard = () => { const have = RACES.filter(([k]) => S.best[k]); if (!have.length) return "";
+    return `<section class="card"><h2>Your best times</h2><ul class="paces">${have.map(([k, n]) => `<li style="--c:var(--ink)"><span>${n}${S.best[k][1] >= S.start ? ` <b class="new">New</b>` : ""}${S.best[k][1] ? `<span class="small dim" style="display:block">${fmt(S.best[k][1], { month: "short", day: "numeric", year: "numeric" })}</span>` : ""}</span><b class="num">${hms(S.best[k][0])}</b></li>`).join("")}</ul><p class="dim small">The fastest you have covered each distance, even inside a longer run.</p></section>`; };
+
+  // ---------- his shop ----------
+  let trying = null;
+  const placeNow = () => window.Capy.PLACES.filter((p) => p.from <= today()), stagePlace = () => { const open = placeNow(); return open.find((p) => S.wear && p.id === S.wear.place) || open.at(-1); };
+  function shopBar() {
+    const x = trying && CLOTHES[trying];
+    if (!x) return `<p>Tap something to try it on.</p>`;
+    if (owns(x.id)) return S.wear && S.wear[x.slot] === x.id ? `<p><b>${x.name}</b></p><button type="button" data-act="off">Take it off</button>` : `<p><b>${x.name}</b></p><button class="go" type="button" data-act="wear">Wear it</button>`;
+    if (!x.price) return `<p><b>${x.name}</b> <span class="dim">Yours when you finish New York.</span></p>`;
+    const have = purse();
+    return have >= x.price ? `<p><b>${x.name}</b></p><button class="go" type="button" data-act="buy">Buy for ${x.price}</button>`
+      : `<div class="stack save"><p><b>${x.name}</b> <span class="dim">${x.price - have} more to go</span></p><div class="hist"><span class="bar"><i style="width:${Math.round(have / x.price * 100)}%"></i></span></div></div>`;
+  }
+  function shop() {
+    const place = stagePlace(), x = trying && CLOTHES[trying], look = { ...S.wear, ...(x ? { [x.slot]: x.id } : {}) };
+    const card = (q) => { const mine = owns(q.id), on = S.wear && S.wear[q.slot] === q.id && mine;
+      return `<button type="button" class="it${mine || q.price ? "" : " lock"}" data-item="${q.id}" aria-pressed="${trying === q.id}">${window.Capy.item(q.id)}<b>${q.name}</b><span>${on ? "Wearing" : mine ? "Yours" : q.price ? coins(q.price) : "Nov 7, 2027"}</span></button>`; };
+    return `<div class="wrap"><div class="row apart">${head(`${esc(S.capy)}'s shop`)}<div class="purse">${coins(purse())}</div></div>
+      <div class="shopping"><div class="booth"><div class="stage">${place.art}<div class="me">${window.Capy("stand", 5, look)}</div></div><div class="msg row apart" id="bar" aria-live="polite">${shopBar()}</div></div>
+      <div class="sidecol"><section class="card"><h2>Outfits</h2><div class="shop">${Object.values(CLOTHES).map(card).join("")}</div></section>
+        <section class="card"><h2>Places</h2><p class="dim">These open as race day gets closer.</p><div class="scs">${window.Capy.PLACES.map((p) => { const open = p.from <= today(); return `<button type="button" data-place="${p.id}" aria-pressed="${p === place}" ${open ? "" : "disabled"}>${p.art}<b>${p.name}</b>${open ? "" : `<span class="small dim">${md(p.from)}</span>`}</button>`; }).join("")}</div></section>
+        <section class="card"><h2>How coins work</h2><ul class="earn">${[["Finish a planned run", 20], ["Finish a lift", 10], ["Keep an easy or long run easy", 5], ["Hold your pace on most reps", 5], ["Take your planned rest day", 10], ["Rest while you are unwell", 20]].map(([k, n]) => `<li><span>${k}</span>${coins(n)}</li>`).join("")}</ul>
+          <p>Extra miles earn nothing. A missed day costs nothing, and what you buy is yours to keep.</p><p class="small dim">The two pace bonuses need a distance, so they work best with intervals.icu connected.</p></section></div></div></div>`;
+  }
+  /** Redraw the shop without losing her place or the keyboard's. */
+  function reshop(sel) { draw(); const b = sel && $(sel); if (b) b.focus({ preventScroll: true }); }
+  function hop() { const me = $(".stage .capy"); if (me && moving() && me.animate) me.animate([{ transform: "none" }, { transform: "translateY(-16px) scale(1.03)", offset: 0.4 }, { transform: "none" }], { duration: 420, easing: OUT }); }
+
+  /** Planned against actual, for a finished run. */
+  function result(s, st) {
+    const r = resOf(s), v = verdict(s, st), reps = r && r.r && r.r.length ? r.r : null, ran = st.mi && st.min ? st.min * 60 / st.mi : 0;
+    let how = "";
+    if (reps) {
+      const all = reps.map((x) => x[0]), top = Math.min(r.p[0] - 12, ...all.map((x) => x - 9)), end = Math.max(r.p[1] + 12, ...all.map((x) => x + 5)), y = (x) => ((x - top) / (end - top) * 100).toFixed(1);
+      how = `<div class="stack"><h3>Each rep</h3><div class="lane" aria-hidden="true"><div class="band" style="top:${y(r.p[0])}%;height:${y(r.p[1]) - y(r.p[0])}%"></div><span style="top:${y(r.p[0])}%">${P.mmss(r.p[0])}</span><span style="top:${y(r.p[1])}%">${P.mmss(r.p[1])}</span>
+        <div class="c" style="grid-template-columns:repeat(${reps.length},1fr)">${reps.map(([x]) => { const ok = P.repIs(x, r.p) === "ok"; return `<div class="${ok ? "" : "off"}">${!ok && reps.length < 9 ? `<b style="top:${y(x)}%">${P.mmss(x)}</b>` : ""}<u style="top:${y(x)}%"></u></div>`; }).join("")}</div></div>
+        <div class="reps">${reps.map(([x, hr], i) => { const k = P.repIs(x, r.p); return `<div><span class="dim">Rep ${i + 1}</span><span><b class="num">${P.mmss(x)}</b>${hr ? ` <span class="small dim">${+hr} bpm</span>` : ""}</span><span class="${k === "ok" ? "dim" : "strong"}">${{ ok: "On target", fast: "A bit fast", slow: "A bit slow" }[k]}</span></div>`; }).join("")}</div></div>`;
+    } else if (r && r.t !== "race" && !P.isReps(r.t) && ran) {
+      const pad = (r.p[1] - r.p[0]) * 0.7, a0 = Math.min(r.p[0] - pad, ran - 25), a1 = Math.max(r.p[1] + pad, ran + 25), x = (q) => (q - a0) / (a1 - a0) * 100;
+      how = `<div class="stack"><h3>Your pace</h3><div class="range" role="img" aria-label="You ran ${P.mmss(ran)} per mile. The plan was ${P.paceText(r.p)}."><i class="t"></i><i class="z" style="left:${x(r.p[0])}%;width:${x(r.p[1]) - x(r.p[0])}%"></i><i class="m" style="left:${x(ran)}%"></i>
+        <span class="me" style="left:${Math.min(86, Math.max(14, x(ran)))}%">You, ${P.mmss(ran)}</span><span style="left:${x(r.p[0])}%">${P.mmss(r.p[0])}</span><span style="left:${x(r.p[1])}%">${P.mmss(r.p[1])}</span></div></div>`;
+    } else if (P.isReps(s.type) && st.synced) how = r ? `<p class="dim">This run came without laps for the reps, so they can't be compared one by one. Start the workout from your watch and each rep gets its own lap.</p>` : `<p class="dim">Your reps show up here once they load from intervals.icu.</p>`;
+    const row = (a, b, c) => `<tr><th scope="row">${a}</th><td>${b}</td><td>${c}</td></tr>`;
+    const rows = r ? [st.min ? row("Time", r.m ? P.durText(r.m) : "", P.durText(Math.round(st.min))) : "", st.mi ? row("Distance", s.type === "race" ? "26.2 mi" : `About ${+(+r.mi).toFixed(1)} mi`, `${mi1(st.mi)} mi`) : "",
+      ran && !P.isReps(s.type) ? row("Pace per mile", P.paceText(r.p), P.mmss(ran)) : "", reps ? row("Reps", +r.n, reps.length) : "", st.hr ? row("Heart rate", "", `${Math.round(st.hr)} bpm`) : ""].join("") : "";
+    return `${v ? `<div class="stack verdict" style="--c:${own(s)}"><p class="num">${v.head}</p><p>${v.say}</p></div>` : `<p class="msg"><b>Done.</b>${st.synced ? " From intervals.icu." : ""}</p>`}${how}
+      ${rows ? `<div class="stack"><h3>Planned and actual</h3><table class="vs"><thead><tr><td></td><th scope="col">Planned</th><th scope="col">You ran</th></tr></thead><tbody>${rows}</tbody></table></div>` : ""}`;
+  }
   function openSession(id) {
     if (id.startsWith("lift-")) return openLift(id);
     const s = find(id); if (!s) return;
@@ -453,11 +715,12 @@
     const opt = (v, t) => `<label><input type="radio" name="feel" value="${v}" ${l.feel === v ? "checked" : ""}><span>${t}</span></label>`;
     sheet.innerHTML = `<div class="sheet"><div class="row apart"><p class="dim">${fmt(s.date, { weekday: "long", month: "long", day: "numeric" })}</p><button class="quiet" type="button" data-close>Close</button></div>
       <div class="stack"><h2 id="sheet-title" class="big">${esc(s.title)}</h2><p class="dim">${s.type === "race" ? "" : P.TYPES[s.type].label + ". "}${size(s)}.</p></div>
-      <p><b>Why:</b> ${esc(s.why)}</p>
+      ${s.tuned && !st.done && s.date >= today() ? `<div class="msg row apart"><p>${esc(s.why)}</p><button type="button" data-act="untune">Back to the plan</button></div>` : ""}
+      ${st.done ? `<div class="result" data-id="${id}" style="--c:${own(s)}">${result(s, st)}</div><details><summary>See the workout</summary><div class="stack">` : ""}<p><b>Why:</b> ${esc(s.why)}</p>
       ${bars(s)}${steps(s)}
       <p><b>How it should feel:</b> ${esc(P.TYPES[s.type].feel)}${P.isReps(s.type) ? " Stop with two more reps in you." : ""}</p>
       ${s.min >= 90 ? `<p><b>Bring food and water:</b> a gel or chews about every 30 to 40 minutes. Practise with what you will use on race day.</p>` : ""}
-      ${st.synced ? `<p class="msg"><b>Done.</b> ${P.durText(Math.round(st.min))}${st.mi ? `, ${mi1(st.mi)} miles` : ""}${st.hr ? `, ${Math.round(st.hr)} bpm average` : ""}. From intervals.icu.</p>` : ""}
+      ${st.done ? "</div></details>" : ""}
       ${s.date <= today() ? `<form class="form" id="logform" novalidate>
         <h3>${st.done ? "How did it go?" : "Mark it done"}</h3>
         ${st.synced ? "" : `<div class="half"><div><label for="lmin">Minutes</label><input id="lmin" inputmode="decimal" value="${esc(l.min || s.min || "")}"></div><div><label for="lmi">Miles</label><input id="lmi" inputmode="decimal" placeholder="Optional" value="${esc(l.mi || "")}"></div></div>`}
@@ -477,7 +740,7 @@
         if (bad) { const e2 = $("#lerr", f); e2.textContent = bad; e2.hidden = false; return; }
         Object.assign(out, { done: true, min, mi });
       }
-      const was = mood(), had = st.done; talk = 0; S.log[id] = out; save(); shut(); draw(); if (!had) party(); toast(mood() > was ? `Saved. ${S.capy} is happier.` : "Saved");
+      const was = mood(), had = st.done; talk = 0; S.log[id] = out; save(); const got = settle(), next = adapt(s); if (next) save(); draw(); if (!had) { hooray(s, got, next); return; } shut(); toast(next || (mood() > was ? `Saved. ${S.capy} is happier.` : "Saved"));
     };
     const m = $("#move", sheet);
     if (m) m.onchange = () => {
@@ -489,6 +752,7 @@
       toast(close ? "Moved. Two harder days are now back to back, so keep the first one gentle." : `Moved to ${fmt(m.value, { weekday: "long" })}${S.icuKey ? ". Send to your watch again to update it." : ""}`);
     };
     show();
+    if (st.synced && S.icuKey && P.isReps(s.type) && !resOf(s)) getLaps(s).then((ok) => { const box = $(".result", sheet); if (!ok) return; settle(); if (sheet.open && box && box.dataset.id === id) box.innerHTML = result(s, status(s)); });
   }
   sheet.addEventListener("click", (e) => { if (e.target === sheet || e.target.closest("[data-close]")) shut(); });
 
@@ -496,25 +760,56 @@
   async function icu(path, opt) {
     let r;
     try {
-      r = await fetch(`https://intervals.icu/api/v1/athlete/0/${path}`, { ...opt, headers: { Authorization: "Basic " + btoa("API_KEY:" + S.icuKey), ...(opt && opt.body ? { "Content-Type": "application/json" } : {}) } });
+      r = await fetch(`https://intervals.icu/api/v1${path[0] === "/" ? path : "/athlete/0/" + path}`, { ...opt, headers: { Authorization: "Basic " + btoa("API_KEY:" + S.icuKey), ...(opt && opt.body ? { "Content-Type": "application/json" } : {}) } });
     } catch { throw new Error("Could not reach intervals.icu. Check your internet and try again."); }
     if (r.status === 401 || r.status === 403) throw new Error("intervals.icu did not accept the key. Copy it again from the bottom of its Settings page.");
     if (!r.ok) throw new Error(`intervals.icu had a problem (${r.status}). Try again in a minute.`);
     return r.status === 204 ? null : r.json().catch(() => null);
   }
+  const FIELDS = "id,type,start_date_local,name,moving_time,distance,average_heartrate,race,lthr,athlete_max_hr";
+  const toRun = (a) => ({
+    id: String(a.id), date: String(a.start_date_local).slice(0, 10), h: +String(a.start_date_local).slice(11, 13) || 0, name: String(a.name || "Run").slice(0, 60), min: Math.round(a.moving_time / 6) / 10,
+    mi: a.distance > 0 ? Math.round(a.distance / 1.609344) / 1000 : null, hr: a.average_heartrate ? Math.round(a.average_heartrate) : null, ...(a.race ? { race: 1 } : {}),
+  });
+  /** The last weeks every time; every run she has ever done once, then again once a week. */
   async function pull() {
-    const oldest = P.add(S.start < today() ? S.start : today(), -28);
-    const list = await icu(`activities?oldest=${oldest}&newest=${P.add(today(), 1)}`);
+    const recent = P.add(S.start < today() ? S.start : today(), -28), all = !S.fullAt || Date.now() - S.fullAt > 6048e5, till = P.add(today(), 1), key = S.icuKey;
+    const get = (from) => icu(`activities?oldest=${from}&newest=${till}&fields=${FIELDS}`);
+    let from = all ? "1990-01-01" : recent, list;
+    try { list = await get(from); if (!Array.isArray(list)) throw 0; } catch (e) { if (!all) throw e || new Error("intervals.icu sent something unexpected. Try again in a minute."); from = recent; list = await get(from); }
     if (!Array.isArray(list)) throw new Error("intervals.icu sent something unexpected. Try again in a minute.");
+    if (key !== S.icuKey) return 0;
     // Runs that came through Strava arrive as empty shells with no type, distance or time.
-    S.hidden = list.filter((a) => !a.type && !a.moving_time).length;
-    S.acts = list.filter((a) => /run/i.test(a.type || "") && a.start_date_local && a.moving_time > 0).map((a) => ({
-      id: String(a.id), date: String(a.start_date_local).slice(0, 10), name: String(a.name || "Run"), min: a.moving_time / 60,
-      mi: a.distance > 0 ? a.distance / 1609.344 : null, hr: a.average_heartrate || null,
-    }));
-    S.liftDays = list.filter((a) => /weight|strength/i.test(a.type || "") && a.start_date_local).map((a) => String(a.start_date_local).slice(0, 10));
+    S.hidden = list.filter((a) => !a.type && !a.moving_time && !(String(a.start_date_local || "").slice(0, 10) < recent)).length;
+    const good = list.filter((a) => a.type && a.start_date_local && a.moving_time > 0), runsIn = good.filter((a) => /run/i.test(a.type));
+    S.acts = [...S.acts.filter((a) => a.date < from), ...runsIn.map(toRun)];
+    S.liftDays = [...S.liftDays.filter((d) => d < from), ...list.filter((a) => /weight|strength/i.test(a.type || "") && a.start_date_local).map((a) => String(a.start_date_local).slice(0, 10))];
+    const beat = runsIn.filter((a) => a.lthr || a.athlete_max_hr).sort((x, y) => (x.start_date_local < y.start_date_local ? 1 : -1))[0];
+    if (beat) S.hr = [+beat.lthr || 0, +beat.athlete_max_hr || 0];
+    if (from < recent) S.fullAt = Date.now();
     S.lastSync = Date.now(); write();
+    if (S.ready) { await getLaps(); settle(); await getBests(from < recent); }
     return S.acts.length;
+  }
+  // ---------- her best times ----------
+  const RACES = [["mile", "Mile", 1609.344], ["5k", "5K", 5000], ["10k", "10K", 10000], ["half", "Half marathon", 21097.5], ["full", "Marathon", 42195]];
+  /** Fastest stretch of each distance inside any run. Falls back to whole runs of about that length. */
+  async function getBests(force) {
+    if (!force && S.best.at && Date.now() - S.best.at < 432e5) return;
+    const out = { at: Date.now() }, sane = (sec, m) => { const q = sec / (m / 1609.344); return q > 210 && q < 1500; };
+    try {
+      const d = await icu("pace-curves?curves=all&type=Run"), c = d && d.list && d.list[0], ds = c && c.distance, vs = c && c.values, ids = (c && c.activity_id) || [];
+      if (Array.isArray(ds) && Array.isArray(vs)) for (const [k, , m] of RACES) {
+        let at = -1; ds.forEach((x, n) => { if (Math.abs(x - m) <= m * 0.01 && (at < 0 || Math.abs(x - m) < Math.abs(ds[at] - m))) at = n; });
+        if (at < 0 || !(vs[at] > 0)) continue;
+        const sec = Math.round(vs[at] * m / ds[at]), run = S.acts.find((x) => x.id === String(ids[at])); if (sane(sec, m)) out[k] = [sec, run ? run.date : ""];
+      }
+    } catch { /* whole runs below */ }
+    for (const [k, , m] of RACES) {
+      if (out[k]) continue; const mi = m / 1609.344;
+      for (const r of S.acts) if (r.mi >= mi * 0.99 && r.mi <= mi * 1.06) { const sec = Math.round(r.min * 60 * mi / r.mi); if (sane(sec, m) && (!out[k] || sec < out[k][0])) out[k] = [sec, r.date]; }
+    }
+    S.best = out; write();
   }
   async function push() {
     const from = today(), to = P.add(from, 6);
@@ -575,7 +870,7 @@
       if (!S.joined) {
         if (!found && !S.ready) return "none";
         if (found) {
-          const here = flat(), touched = S.ready && Object.keys(here).some((k) => k.includes(":"));
+          const here = flat(), touched = S.ready && Object.keys(here).some((k) => /^(log|moves|care|own):/.test(k));
           if (touched) { stamp(); const m = merge(S.doc, there); if (!alike(m, there)) { clash = there; draw(); scrollTo(0, 0); return "clash"; } }
           apply(there); S.ready = true; news = true; how = "joined";
         }
@@ -639,7 +934,7 @@
     const per = sec / P.DIST[dist];
     if (per < 240 || per > 1200) return err("That time does not match the distance. Check both.");
     const changed = sec !== S.profile.raceSec || dist !== S.profile.raceDist;
-    return { ...S.profile, raceDist: dist, raceSec: sec, level: v("level"), days: +v("days"), longDay: v("longday"), lifts: +v("lifts"), repAdj: changed ? 0 : S.profile.repAdj };
+    return { ...S.profile, raceDist: dist, raceSec: sec, level: v("level"), days: +v("days"), longDay: v("longday"), lifts: +v("lifts"), repAdj: changed ? 0 : S.profile.repAdj, ...(changed && S.profile.fit ? { fit: 0, fitAt: today() } : {}) };
   }
   const link = (u, t) => `<a href="${u}" target="_blank" rel="noopener noreferrer">${t}</a>`;
   const icuSteps = () => `<ol class="do">
@@ -681,7 +976,7 @@
         <label class="check"><input type="checkbox" id="ask" ${S.ask ? "checked" : ""}><span>Ask how I feel each day I open the app</span></label></section><div class="two">
       <form class="form card" id="runner" novalidate><h2>Your running</h2><p class="dim">Update your race time whenever you race. The paces change with it.</p>${runnerForm(S.profile)}
         ${S.profile.repAdj ? `<div class="msg row apart"><span>Reps are slowed by ${S.profile.repAdj} seconds a mile.</span><button type="button" data-act="resetadj">Undo</button></div>` : ""}
-        <div><button class="go">Save</button></div></form>
+        <div class="row"><button class="go">Save</button><button type="button" data-act="check">Check my paces</button></div></form>
       <div class="sidecol"><form class="form card" id="keyform" novalidate><h2>intervals.icu</h2>${S.icuKey ? `<p>Connected. ${esc(matchLine())}</p><p>To match a second phone, open the app there, tap Match another phone, and paste this same key.</p>` : ""}${icuSteps()}<div class="row"><button class="go">${S.icuKey ? "Update key" : "Connect"}</button>${S.icuKey ? `<button type="button" data-act="disconnect">Disconnect</button>` : ""}</div></form>
       <form class="form card" id="capyform" novalidate><h2>Your capybara</h2><div><label for="cname">His name</label><input id="cname" maxlength="20" autocomplete="off" value="${esc(S.capy)}"></div><div><button>Save name</button></div>
         <fieldset id="motion"><legend>Animations</legend><div class="pick">${[["auto", "Match my phone"], ["on", "On"], ["off", "Off"]].map(([v, t]) => `<label><input type="radio" name="motion" value="${v}" ${S.motion === v ? "checked" : ""}><span>${t}</span></label>`).join("")}</div></fieldset></form>
@@ -708,7 +1003,7 @@
   }
 
   // ---------- drawing and clicks ----------
-  const VIEWS = { home, today: todayView, calendar, sessions, log, settings };
+  const VIEWS = { home, today: todayView, calendar, sessions, log, settings, shop };
   const NAV = [["home", "Home", '<rect x="3" y="3" width="7.5" height="7.5" rx="2"/><rect x="13.5" y="3" width="7.5" height="7.5" rx="2"/><rect x="3" y="13.5" width="7.5" height="7.5" rx="2"/><rect x="13.5" y="13.5" width="7.5" height="7.5" rx="2"/>'],
     ["today", "Today", '<circle cx="12" cy="12" r="9"/><path d="M12 7v5l3.2 2"/>'], ["calendar", "Calendar", '<rect x="3" y="5" width="18" height="16" rx="3"/><path d="M3 10h18M8 3v4M16 3v4"/>'], ["sessions", "Sessions", '<path d="M2 12h4l2.5-6 4 13 3-9 2 2h4.5"/>'], ["log", "Log", '<path d="M4 6h16M4 12h16M4 18h10"/>']];
   function draw() {
@@ -731,7 +1026,7 @@
     const k = $("#keyform"); if (k) k.onsubmit = async (e) => {
       e.preventDefault(); const v = $("#ikey", k).value.trim(), er = $("#kerr", k), old = S.icuKey, was = S.joined;
       if (!/^[\x21-\x7e]{8,}$/.test(v)) { er.textContent = "Paste the whole key from intervals.icu."; er.hidden = false; return; }
-      if (v !== old) S.joined = false; clash = null; S.icuKey = v; if (!S.start) S.start = today();
+      if (v !== old) { S.joined = false; S.fullAt = null; S.best = {}; S.hr = null; } clash = null; S.icuKey = v; if (!S.start) S.start = today();
       const btn = $(".go", k); btn.disabled = true; btn.textContent = "Checking…";
       try {
         const n = await pull(), fresh = !S.ready, how = await match().catch((x) => { if (joining) throw x; return "ok"; });
@@ -742,7 +1037,7 @@
       catch (x) { S.icuKey = old; S.joined = was; if (joining) S.start = null; write(); er.textContent = x.message; er.hidden = false; btn.disabled = false; btn.textContent = joining ? "Match phones" : "Connect"; }
     };
   }
-  function go(t) { tab = t; late = false; draw(); scrollTo(0, 0); enter(); }
+  function go(t) { if (t !== tab) trying = null; tab = t; late = false; draw(); scrollTo(0, 0); enter(); }
   less.addEventListener?.("change", () => { if (!sheet.open && tab !== "settings") draw(); });
   const ACT = {
     next() { step++; draw(); scrollTo(0, 0); }, join() { joining = true; draw(); scrollTo(0, 0); }, back() { if (joining) joining = false; else step--; draw(); scrollTo(0, 0); },
@@ -765,7 +1060,7 @@
       S.care = Object.fromEntries(Object.entries(S.care).filter(([d]) => d < t)); if (rest) S.care[t] = "ease";
       S.asked = t; save(); rebuild(); draw(); toast(rest ? "Good. Today is easy, then the full plan is back." : "The full plan is back.");
     },
-    liftdone(b) { const was = mood(); talk = 0; S.log[b.dataset.id] = { done: true }; save(); shut(); draw(); party(); toast(mood() > was ? `Lifting done. ${S.capy} is happier.` : "Lifting done"); },
+    liftdone(b) { talk = 0; S.log[b.dataset.id] = { done: true }; save(); const got = settle(); draw(); hooray(allLifts().find((x) => x.id === b.dataset.id), got); },
     connect() { go("settings"); $("#keyform")?.scrollIntoView(); },
     sync(b) { run(async () => { const n = await pull(); await match().catch(() => {}); return n; }, b, (n) => oops ? "Your runs are up to date, but the phones could not match just now." : `Up to date. ${plural(n, "run")} found.`); },
     push(b) { run(push, b, (n) => (n ? `${plural(n, "workout")} sent to intervals.icu.` : "Nothing left to send in the next 7 days.")); },
@@ -775,7 +1070,20 @@
     disconnect() { S.icuKey = ""; S.joined = false; S.matched = null; clash = null; oops = ""; write(); draw(); toast("Disconnected. This phone keeps what it has and stops matching."); },
     skip(b) { S.log[b.dataset.id] = { ...S.log[b.dataset.id], skipped: true, done: false }; save(); shut(); draw(); toast("Skipped. Carry on with the next one."); },
     unskip(b) { delete S.log[b.dataset.id].skipped; save(); openSession(b.dataset.id); draw(); },
-    undo(b) { delete S.log[b.dataset.id]; save(); shut(); draw(); },
+    undo(b) { unearn(b.dataset.id); delete S.log[b.dataset.id]; delete S.res[b.dataset.id]; save(); shut(); draw(); },
+    noask(b) { S.log[b.dataset.id] = { ...S.log[b.dataset.id], noask: true }; save(); draw(); }, check() { openCheck(); }, seefaster() { openFaster(); },
+    faster() { const f = faster(); if (!f) return; S.profile = f.to; save(); rebuild(); shut(); draw(); toast(`Faster paces are on.${S.icuKey ? " Send your workouts to your watch again to update them." : ""}`); },
+    notyet() { S.check = { ...S.check, no: today() }; save(); shut(); draw(); toast("No rush. I'll ask again in two weeks."); },
+    untune() { S.tune[today()] = { n: 0 }; for (const d in S.tune) if (d > today()) delete S.tune[d]; save(); rebuild(); shut(); draw(); toast("Rep days are back to the plan."); },
+    fact() { factAt++; const box = $("#fact"), f = facts(), [big, say] = f[factAt % f.length]; box.innerHTML = `<p class="num">${big}</p><p>${say}</p>`; if (moving()) box.animate([{ opacity: 0, transform: "translateY(6px)" }, { opacity: 1, transform: "none" }], { duration: 220, easing: OUT }); },
+    year(b) { logYear = b.dataset.y; logMany = 30; draw(); }, more() { logMany += 60; draw(); },
+    toshop() { S.told = earned(); write(); shut(); go("shop"); }, nice() { S.told = earned(); write(); draw(); },
+    buy() {
+      const x = CLOTHES[trying]; if (!x || !x.price || owns(x.id) || purse() < x.price) return;
+      S.own[x.id] = { c: x.price }; S.wear = { ...S.wear, [x.slot]: x.id }; save(); reshop(`[data-item=${x.id}]`); hop(); toast(`${S.capy} loves it.`);
+    },
+    wear() { const x = CLOTHES[trying]; if (x && owns(x.id)) { S.wear = { ...S.wear, [x.slot]: x.id }; save(); reshop(`[data-item=${x.id}]`); hop(); } },
+    off() { const x = CLOTHES[trying]; if (x) { S.wear = { ...S.wear }; delete S.wear[x.slot]; trying = null; save(); reshop(`[data-item=${x.id}]`); } },
     backup, restore,
   };
   document.addEventListener("click", (e) => {
@@ -783,6 +1091,9 @@
     if (d.tab) go(d.tab); else if (b.id === "gear") go("settings"); else if (d.open) openSession(d.open);
     else if (d.week) { const old = calWeek; calWeek = d.week === "now" ? null : weeks[+d.week].monday; draw(); if (b.closest(".block")) scrollTo(0, 0);
       if (moving() && old && old !== calWeek) $(".cols").animate([{ opacity: 0, transform: `translateX(${old < calWeek ? 28 : -28}px)` }, { opacity: 1, transform: "none" }], { duration: 240, easing: OUT }); }
+    else if (d.feel) { const s = find(d.id); if (s) { S.log[s.id] = { ...S.log[s.id], feel: d.feel }; const next = adapt(s); save(); draw(); toast(next || "Thanks. The plan stays as it is."); } }
+    else if (d.item) { trying = trying === d.item ? null : d.item; reshop(`[data-item=${d.item}]`); }
+    else if (d.place) { S.wear = { ...S.wear, place: d.place }; save(); reshop(`[data-place=${d.place}]`); }
     else if (d.act) ACT[d.act](b);
   });
   let tt; function toast(t) { const el = $("#toast"); el.textContent = t; el.classList.add("on"); clearTimeout(tt); tt = setTimeout(() => el.classList.remove("on"), 5000); }
@@ -795,11 +1106,15 @@
     if (!S.ready) return;
     if (S.icuKey) match().catch(() => {});
     const typing = sheet.open || tab === "settings";
+    if (shown !== today()) settle();
     if (shown !== today() && !typing) { shown = today(); calWeek = null; draw(); }
     if (S.icuKey && !busy && (!S.lastSync || Date.now() - S.lastSync > 6e5)) { busy = true; try { await pull(); if (!sheet.open && tab !== "settings") draw(); } catch { /* the button reports errors */ } busy = false; }
   }
   document.addEventListener("visibilitychange", wake);
+  /** Signed in and never checked in: open it once by itself. After that it waits as a card. */
+  function firstCheck() { if (S.ready && S.icuKey && S.fullAt && !S.check && !S.asked2 && !clash && !sheet.open && tab === "home" && !document.hidden) { S.asked2 = today(); write(); openCheck(); } }
+  setInterval(firstCheck, 1500);
 
-  rebuild(); draw(); if (S.ready) enter(); wake();
+  rebuild(); settle(); draw(); if (S.ready) enter(); wake();
   if ("serviceWorker" in navigator && location.protocol === "https:") navigator.serviceWorker.register("sw.js").catch(() => {});
 })();

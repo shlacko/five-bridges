@@ -1,16 +1,51 @@
 /* The capybara. One jointed drawing; the pose name picks props and the CSS
    animation (see "capybara" in app.css). Poses: easy, reps, longrun, race,
-   lift, cheer, bath, sleep. */
+   lift, cheer, bath, sleep, stand. The third argument dresses him: { head, face,
+   neck, body, feet }, each the name of something in CLOTHES. */
 window.Capy = (function () {
   "use strict";
   const limb = (cls, x, y, d, far, paw) => `<g transform="translate(${x} ${y})"><g class="${cls}"><path class="o" d="${d}"/><path class="f${far ? " far" : ""}" d="${d}"/>${paw}</g></g>`;
   const ARM = "M0 0Q5 15 -5 28", LEG = "M0 0Q3 12 0 23H-9";
-  const hand = '<ellipse class="paw" cx="-6" cy="31" rx="9" ry="8"/>', foot = "";
+  const hand = '<ellipse class="paw" cx="-6" cy="31" rx="9" ry="8"/>';
   const eye = { open: '<g class="blink"><circle cx="101" cy="60" r="10" fill="#2b1613"/><circle cx="98" cy="56" r="3.8" fill="#fff"/><circle cx="104.500" cy="64" r="1.8" fill="#fff"/></g>',
     happy: '<path class="l" d="M91 63q10-13 20 0"/>', shut: '<path class="l" d="M91 59q10 9 20 0"/>',
     sad: '<g class="blink"><circle cx="101" cy="62" r="9" fill="#2b1613"/><circle cx="98" cy="59" r="3" fill="#fff"/></g>' };
   const BAND = { easy: "#4df3ff", reps: "#c8ff4d", longrun: "#ff9447", race: "#fff", lift: "#fff" };
-  return function (pose, mood) {
+  const K = 'stroke="#3a1712" stroke-width="4" stroke-linejoin="round" stroke-linecap="round"', DARK = 'stroke="#3a1712" fill="none" stroke-linecap="round" stroke-linejoin="round"';
+  const BODY = "M86 96C68 122 64 164 84 180C104 193 146 193 161 176C178 148 160 104 141 86Z";
+  const cloth = (art) => (id) => `<clipPath id="${id}"><path d="${BODY}"/></clipPath><g clip-path="url(#${id})">${art}</g><path d="${BODY}" fill="none" ${K}/>`;
+  const shoe = (c, sole) => `<path d="M9 13Q12 28 5 29H-19Q-26 27-20 20Q-10 18-7 11Z" fill="${c}" ${K}/><path d="M-20 29H7" stroke="${sole}" stroke-width="4"/>`;
+  const flower = (x, y, c) => `<g transform="translate(${x} ${y})"><g fill="${c}" stroke="#3a1712" stroke-width="2.500">${[0, 72, 144, 216, 288].map((r) => `<circle cy="-6.500" r="5.500" transform="rotate(${r})"/>`).join("")}</g><circle r="4" fill="#ffd84d"/></g>`;
+  const star = (x, y, r) => `<path transform="translate(${x} ${y}) scale(${r})" d="M0-1L.3-.4 1-.3.5.2.6.9 0 .6-.6.9-.5.2-1-.3-.3-.4Z" fill="#ff5f9e" stroke="#3a1712" stroke-width="${4 / r}" stroke-linejoin="round"/>`;
+  // slot, name, price in coins, drawing. No price: it cannot be bought.
+  const CLOTHES = {
+    bandana: ["neck", "Bandana", 80, `<path d="M74 104L118 114L88 140Z" fill="#e5484d" ${K}/><path d="M73 104Q108 122 151 98" stroke-width="17" ${DARK}/><path d="M73 104Q108 122 151 98" stroke="#e5484d" stroke-width="9" fill="none" stroke-linecap="round"/>`],
+    socks: ["feet", "Wool socks", 80, `<path d="M9 5Q12 28 4 28H-16Q-23 25-16 18Q-9 16-8 5Z" fill="#fff" ${K}/><path d="M-6 9H8M-7 14H8" stroke="#e5484d" stroke-width="3"/>`],
+    bow: ["neck", "Bow tie", 100, `<path d="M88 112L68 100V126ZM88 112L108 101V127Z" fill="#8f7bff" ${K}/><circle cx="88" cy="113" r="6" fill="#b3a5ff" ${K}/>`],
+    party: ["head", "Party hat", 110, `<path d="M76 34L106-16L130 40Q102 28 76 34Z" fill="#4df3ff" ${K}/><path d="M88 16l32 10M97 2l17 6" stroke="#ff5f9e" stroke-width="6"/><circle cx="106" cy="-16" r="8" fill="#ffd84d" ${K}/>`],
+    shades: ["face", "Sunglasses", 120, `<path d="M116 55L146 48" ${K}/><path d="M84 50h34q2 24-15 25q-19 0-19-25z" fill="#161516" ${K}/><path d="M91 56h8" stroke="#fff" stroke-width="4" stroke-linecap="round" opacity=".8"/><path d="M70 54q-5 1-6 12q6 6 10-2l10-10z" fill="#161516" ${K}/>`],
+    scarf: ["neck", "Scarf", 120, `<path d="M72 106Q108 122 152 98" stroke-width="22" ${DARK}/><path d="M92 114l-4 36 16 1 2-36z" fill="#4df3ff" ${K}/><path d="M72 106Q108 122 152 98" stroke="#4df3ff" stroke-width="14" fill="none" stroke-linecap="round"/>`],
+    specs: ["face", "Round glasses", 140, `<path d="M117 57L145 49M85 58h-5" ${K} fill="none"/><circle cx="101" cy="60" r="16" fill="rgb(255 255 255/.22)" ${K}/><ellipse cx="72" cy="60" rx="8" ry="13" fill="rgb(255 255 255/.22)" ${K}/>`],
+    tee: ["body", "Striped tee", 150, cloth('<path d="M50 90H190V154H50Z" fill="#fff"/><path d="M50 118Q115 128 190 110M50 134Q115 144 190 126M50 150Q115 160 190 142" stroke="#3b6fd8" stroke-width="7" fill="none"/>')],
+    beanie: ["head", "Beanie", 150, `<path d="M62 40C64 4 128-2 143 42Z" fill="#ff9447" ${K}/><path d="M57 34Q100 24 148 40L147 54Q100 38 58 48Z" fill="#ffc08f" ${K}/><circle cx="103" cy="3" r="10" fill="#fff" ${K}/>`],
+    pink: ["feet", "Pink racers", 160, shoe("#ff5f7e", "#fff")],
+    cap: ["head", "Run cap", 180, `<path d="M64 38C68 8 128 6 142 46Z" fill="#fff" ${K}/><path d="M66 38Q100 32 142 46L141 51Q96 40 66 45L30 47Q26 38 42 36Z" fill="#c8ff4d" ${K}/>`],
+    vest: ["body", "Neon vest", 200, cloth('<path d="M60 118Q110 128 175 104V160Q115 176 60 162Z" fill="#c8ff4d"/><path d="M60 140Q115 152 176 132" stroke="#111" stroke-width="7" fill="none"/>')],
+    blue: ["feet", "Sky trainers", 220, shoe("#4d9dff", "#ffd84d")],
+    flowers: ["head", "Flower crown", 240, `<path d="M62 40Q100 26 146 48" stroke-width="7" stroke="#5d8a45" fill="none"/>${flower(66, 38, "#fff")}${flower(84, 31, "#ff8fb3")}${flower(103, 30, "#ffb03a")}${flower(122, 34, "#fff")}${flower(140, 44, "#ff8fb3")}`],
+    phones: ["head", "Headphones", 260, `<path d="M92 22Q132-8 143 50" stroke-width="14" ${DARK}/><path d="M92 22Q132-8 143 50" stroke="#f2f2f4" stroke-width="7" fill="none" stroke-linecap="round"/><ellipse cx="139" cy="62" rx="13" ry="17" fill="#8f7bff" ${K}/>`],
+    rain: ["body", "Raincoat", 280, cloth('<path d="M50 80H190V174H50Z" fill="#ffd23f"/><path d="M106 90Q124 130 122 174" stroke="#c99a10" stroke-width="4" fill="none"/><circle cx="106" cy="126" r="4" fill="#3a1712"/><circle cx="110" cy="156" r="4" fill="#3a1712"/>')],
+    stars: ["face", "Star shades", 300, `<path d="M118 56L146 48" ${K}/><path d="M86 58h-6" ${K}/>${star(101, 60, 20)}${star(71, 60, 13)}`],
+    cowboy: ["head", "Cowboy hat", 320, `<path d="M72 40Q66-4 90 0Q102 10 114 2Q138 4 138 46Z" fill="#a8693c" ${K}/><path d="M73 34Q102 26 138 40" stroke="#e5484d" stroke-width="7" fill="none"/><path d="M34 34Q40 48 66 42Q104 32 142 50Q164 58 170 44Q160 48 146 42Q104 24 64 34Q46 40 34 34Z" fill="#c1824d" ${K}/>`],
+    singlet: ["body", "Race singlet", 350, cloth('<path d="M50 80H190V158H50Z" fill="#ff9447"/><path d="M138 80Q158 120 150 160H190V80Z" fill="#fff"/>')],
+    crown: ["head", "Liberty crown", 500, `<path d="M62 40L48 8L76 26L82-8L98 20L116-8L121 23L148 4L143 46Q100 28 62 40Z" fill="#7fd6b4" ${K}/><path d="M60 40Q100 26 146 46" stroke-width="13" ${DARK}/><path d="M60 40Q100 26 146 46" fill="none" stroke="#a5ecd0" stroke-width="7" stroke-linecap="round"/>`],
+    gold: ["feet", "Gold racers", 700, shoe("#ffd84d", "#fff")],
+    medal: ["neck", "Finisher medal", 0, `<path d="M80 104L88 132L126 106" stroke-width="13" ${DARK}/><path d="M80 104L88 132L126 106" fill="none" stroke="#ff9447" stroke-width="7" stroke-linejoin="round"/><circle cx="87" cy="141" r="15" fill="#ffd84d" ${K}/><path d="M87 132l2.700 6 6.300.6-4.800 4.200 1.500 6.200-5.700-3.300-5.700 3.300 1.500-6.200-4.800-4.200 6.300-.6z" fill="#3a1712"/>`],
+  };
+  let ids = 0;
+  function Capy(pose, mood, wear) {
+    const on = (slot) => { const k = wear && wear[slot], x = typeof k === "string" && Object.hasOwn(CLOTHES, k) && CLOTHES[k]; return x && x[0] === slot ? (typeof x[3] === "function" ? x[3]("cl" + ++ids) : x[3]) : ""; };
+    const hat = on("head"), foot = on("feet");
     const face = pose === "sleep" || pose === "bath" ? "shut" : pose === "cheer" ? "happy" : mood < 2 ? "sad" : mood >= 4.5 ? "happy" : "open";
     const mouth = mood < 2 && pose !== "sleep" && pose !== "bath" ? "M46 91q8-8 17-1" : pose === "cheer" ? "M44 83q5 4 10-2q7 7 15 1q-4 12-13 11q-9-1-12-10z" : "M44 84q6 5 11-3q6 7 14 2";
     const run = ["easy", "reps", "longrun", "race"].includes(pose);
@@ -23,7 +58,8 @@ window.Capy = (function () {
         <path class="b" d="M86 96C68 122 64 164 84 180C104 193 146 193 161 176C178 148 160 104 141 86Z"/>
         <path fill="#f8e4bd" d="M88 104C74 126 70 160 86 176.500C97 183 112 184 122 182C121 152 113 122 105 103Z"/>
         <path class="t" d="M146 122l5 9M150 142l4 9M136 140l4 9M139 160l3 8"/>
-        ${pose === "race" ? '<path d="M82 128l32-3 3 27-34 2z" fill="#fff" stroke="#3a1712" stroke-width="3"/><path d="M91 134l-1 14M97 137h12M98 144h10" stroke="#3a1712" stroke-width="3.500"/>' : ""}
+        ${on("body")}${pose === "race" ? '<path d="M82 128l32-3 3 27-34 2z" fill="#fff" stroke="#3a1712" stroke-width="3"/><path d="M91 134l-1 14M97 137h12M98 144h10" stroke="#3a1712" stroke-width="3.500"/>' : ""}
+        ${on("neck")}
         <g class="head">
           <ellipse class="b far" cx="88" cy="26" rx="11" ry="12"/>
           <ellipse class="b" cx="139" cy="33" rx="13" ry="14" transform="rotate(24 139 33)"/><ellipse cx="140" cy="35" rx="6" ry="8" fill="#f29c8e" transform="rotate(24 140 35)"/>
@@ -33,8 +69,8 @@ window.Capy = (function () {
           <path class="l" d="${mouth}"${pose === "cheer" ? ' fill="#d9655b"' : ""}/>
           ${eye[face]}<ellipse cx="108" cy="79" rx="10" ry="5.500" fill="#f29c8e"/>
           <path class="l w" d="M36 78l-14-3M36 85l-14 1"/>
-          ${BAND[pose] ? `<path d="M73 33C80 40 84 41 100 42C122 43 138 47 147 54" fill="none" stroke="#3a1712" stroke-width="13"/><path d="M73 33C80 40 84 41 100 42C122 43 138 47 147 54" fill="none" stroke="${BAND[pose]}" stroke-width="7.500"/>` : ""}
-          ${pose === "bath" ? '<g class="yuzu"><circle class="b" cx="106" cy="12" r="12" style="fill:#ffb03a"/><path d="M107 1q7-7 13-2q-6 6-13 2z" fill="#7fae3f" stroke="#3a1712" stroke-width="2.500"/></g>' : ""}
+          ${on("face")}${hat || !BAND[pose] ? hat : `<path d="M73 33C80 40 84 41 100 42C122 43 138 47 147 54" fill="none" stroke="#3a1712" stroke-width="13"/><path d="M73 33C80 40 84 41 100 42C122 43 138 47 147 54" fill="none" stroke="${BAND[pose]}" stroke-width="7.500"/>`}
+          ${pose === "bath" && !hat ? '<g class="yuzu"><circle class="b" cx="106" cy="12" r="12" style="fill:#ffb03a"/><path d="M107 1q7-7 13-2q-6 6-13 2z" fill="#7fae3f" stroke="#3a1712" stroke-width="2.500"/></g>' : ""}
           ${pose === "longrun" || pose === "reps" ? '<path class="drop" d="M160 40q8 10 0 14q-8-4 0-14z" fill="#9be8ff"/>' : ""}
         </g>
         ${pose === "lift" ? '<g class="bar"><path d="M30 0H190" stroke="#3a1712" stroke-width="9"/><path d="M30 0H190" stroke="#d9d9dc" stroke-width="4"/><g fill="#5b595e" stroke="#3a1712" stroke-width="3.500"><rect x="30" y="-24" width="13" height="48" rx="5"/><rect x="45" y="-17" width="10" height="34" rx="4"/><rect x="177" y="-24" width="13" height="48" rx="5"/><rect x="165" y="-17" width="10" height="34" rx="4"/></g></g>' : ""}
@@ -44,5 +80,24 @@ window.Capy = (function () {
       ${pose === "sleep" ? '<path d="M56 150C64 118 160 108 178 146L188 200Q188 207 180 207H56Q46 207 47 199Z" fill="#7f9fd0" stroke="#3a1712" stroke-width="4"/><path d="M57 148C84 160 146 158 176 144" fill="none" stroke="#e9f0ff" stroke-width="8"/><g class="zed" fill="none" stroke="#fff" stroke-width="4"><path d="M164 40h14l-14 16h14"/><path d="M188 14h11l-11 13h11"/></g>' : ""}
       ${pose === "cheer" ? '<g class="spark" fill="#ffd84d"><path d="M22 34l4 9 9 4-9 4-4 9-4-9-9-4 9-4z"/><path d="M196 58l3 8 8 3-8 3-3 8-3-8-8-3 8-3z"/><path d="M188 14l3 6 6 3-6 3-3 6-3-6-6-3 6-3z"/></g>' : ""}
     </svg>`;
-  };
+  }
+  Capy.CLOTHES = Object.fromEntries(Object.entries(CLOTHES).map(([id, [slot, name, price]]) => [id, { id, slot, name, price }]));
+  /** One piece of clothing on him, close up. */
+  const VIEW = { head: "20 -22 145 131", face: "20 -8 145 117", neck: "50 72 130 118", body: "50 72 130 118", feet: "62 146 106 64" };
+  Capy.item = (id) => { const { slot } = Capy.CLOTHES[id]; return Capy("stand", 4, { [slot]: id }).replace('viewBox="0 0 220 214"', `viewBox="${VIEW[slot]}"`); };
+
+  // Places he can stand in. They open by date, so training more never opens one sooner.
+  const tree = (x, y, r, col) => `<path d="M${x} ${y}v${r * 1.6}" stroke="#4a2f22" stroke-width="${r / 4}"/><circle cx="${x}" cy="${y}" r="${r}" fill="${col}"/>`;
+  const CITY = "M0 120h28v-44h26v30h22v-58h24v70h30v-36h28v24h30v-62h26v60h30v-30h30v40h28v-54h26v60h30v140H0z";
+  const land = (sky, city, hill, path, more) => `<svg class="scene" viewBox="0 0 358 270" preserveAspectRatio="xMidYMax slice" aria-hidden="true"><rect width="358" height="270" fill="${sky}"/><path d="${CITY}" fill="${city}"/>${more}<path d="M0 196Q180 168 358 196V270H0z" fill="${hill}"/><path d="M0 232Q180 206 358 232V270H0z" fill="${path}"/></svg>`;
+  const four = (a, b) => tree(28, 140, 34, a) + tree(84, 152, 26, b) + tree(286, 150, 28, b) + tree(334, 136, 36, a);
+  const dots = (col, r) => `<g fill="${col}">${[[40, 40], [96, 70], [150, 30], [206, 60], [262, 28], [318, 66], [120, 110], [232, 104]].map(([x, y]) => `<circle cx="${x}" cy="${y}" r="${r}"/>`).join("")}</g>`;
+  Capy.PLACES = [
+    { id: "snow", name: "Snowy park", from: "", art: land("#4d6078", "#3d4e63", "#e6edf4", "#cfd9e3", four("#dfe9f2", "#f2f6fa") + dots("#fff", 3)) },
+    { id: "bloom", name: "Spring blossom", from: "2027-04-01", art: land("#6c86a3", "#55708d", "#6f8f4c", "#a49a8c", four("#f3a9c4", "#f8c8d8") + dots("#f8c8d8", 3)) },
+    { id: "night", name: "Summer night", from: "2027-07-05", art: land("#1c2340", "#2b3357", "#2f4a3a", "#55514f", '<circle cx="300" cy="46" r="20" fill="#ffe9a8"/>' + four("#2f5b43", "#3a6b4e") + dots("#ffe9a8", 1.6)) },
+    { id: "fall", name: "Fall in the park", from: "2027-10-01", art: land("#3a4a5c", "#2c3947", "#5d6b3a", "#8c8378", four("#c8662c", "#e09a3a")) },
+    { id: "finish", name: "Finish line", from: "2027-11-01", art: land("#46566b", "#38475a", "#5d6b3a", "#7d7670", '<path d="M62 210V52M296 210V52" stroke="#fff" stroke-width="9"/><rect x="54" y="36" width="250" height="40" rx="4" fill="#ff9447"/><path d="M118 48v17M118 49h12M118 57h9M140 48v17M150 65v-16l12 15v-16M172 48v17M193 50q-10-3-10 2q0 4 5 4.500q6 1 6 5q0 5-11 2M203 48v17M214 48v17M203 57h11M224 49h12M224 57h9M224 64h12M224 48v17" fill="none" stroke="#111" stroke-width="3.500"/>') },
+  ];
+  return Capy;
 })();

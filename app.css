@@ -214,3 +214,37 @@ dialog{border:1px solid var(--line);padding:0;color:var(--ink);background:#2a292
 .party>div{position:absolute;left:calc(50% - 80px);bottom:calc(128px + env(safe-area-inset-bottom));width:160px}
 .dial .knob{transform-origin:100px 100px}.bars i,.strip i,.road i,.block i{transform-origin:bottom}.hist .bar i{transform-origin:left}.say{transform-origin:100% 80%}
 .wrap.clash{padding-bottom:0}
+
+/* planned against actual */
+.verdict .num{font-size:34px;font-weight:600;line-height:1.05;letter-spacing:-.025em;color:var(--c)}.result{display:grid;gap:20px}
+.lane{position:relative;height:148px;margin:8px 48px 8px 0}.lane .band{position:absolute;left:0;right:0;border-radius:8px;background:rgb(255 255 255/.12)}
+.lane>span{position:absolute;left:calc(100% + 10px);font-size:13px;color:var(--dim);transform:translateY(-50%)}.lane .c{position:absolute;inset:0;display:grid}.lane .c div{position:relative}
+.lane u{position:absolute;left:14%;right:14%;height:10px;margin-top:-5px;border-radius:9px;background:var(--reps)}.lane .off u{background:none;border:2px solid var(--reps)}
+.lane .off b{position:absolute;left:-10px;right:-10px;text-align:center;font-size:13px;transform:translateY(-27px)}
+.reps{display:grid}.reps>div{display:grid;grid-template-columns:62px minmax(0,1fr) auto;gap:12px;padding:10px 0;border-top:1px solid var(--line);align-items:baseline}.reps>div:first-child{border:0}.reps .num{font-size:17px}.strong{font-weight:600}
+.range{position:relative;height:74px}.range i{position:absolute;top:32px;height:12px;border-radius:9px}.range .t{left:0;right:0;background:rgb(255 255 255/.12)}.range .z{background:var(--c,var(--easy))}
+.range .m{top:25px;width:6px;height:26px;margin-left:-3px;background:#fff;outline:3px solid #2a292b}.range span{position:absolute;top:52px;font-size:13px;color:var(--dim);white-space:nowrap;transform:translateX(-50%)}.range .me{top:0;color:var(--ink);font-weight:600;font-size:14px}
+.vs{width:100%;border-collapse:collapse}.vs th{font-weight:400;text-align:left;padding:0}.vs thead th{color:var(--dim);text-align:right;padding-bottom:8px}.vs tbody :is(th,td){padding:10px 0;border-top:1px solid var(--line)}.vs td{text-align:right}.vs td:last-child{font:600 17px var(--display)}
+details summary{cursor:pointer;min-height:44px;display:flex;align-items:center;font-weight:500;text-decoration:underline;text-underline-offset:4px;text-decoration-color:rgb(255 255 255/.35);list-style:none}summary::-webkit-details-marker{display:none}details>.stack{gap:20px;padding-top:8px}
+
+/* coins and his shop */
+.sr{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%)}.coin{width:18px;height:18px;flex:none}.amt{position:relative;display:inline-flex;gap:6px;align-items:center}.amt b{font-weight:600}
+.purse{display:inline-flex;font-size:17px;background:var(--soft);border:1px solid var(--line);padding:7px 14px;border-radius:99px;width:max-content}.big2{font-size:20px;padding:9px 18px}
+.topurse{display:inline-flex;gap:12px;align-items:center;border:1px solid var(--line);background:var(--card)}.hometop>.stack{align-self:start;padding-bottom:40px}.hometop>.stack>.ph{margin-bottom:4px}
+.shopping{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1.5fr);gap:16px;align-items:start}.booth{position:sticky;top:16px;display:grid;gap:8px;z-index:2}
+.stage{position:relative;height:340px;border-radius:20px;overflow:hidden;border:1px solid var(--line);background:#2c3947}.scene{display:block;width:100%;height:100%}.stage .scene{position:absolute;inset:0}.stage .me{position:absolute;left:50%;bottom:12px;width:min(76%,270px);transform:translateX(-50%)}
+.booth .msg{background:#333134;min-height:74px;flex-wrap:nowrap}.booth .msg button{flex:none}.save{flex:1}.save .bar{display:block}
+.shop{display:grid;grid-template-columns:repeat(auto-fill,minmax(100px,1fr));gap:8px}
+.it{background:var(--soft);border-radius:14px;padding:10px 6px;display:grid;gap:4px;justify-items:center;align-content:start;text-align:center;border:2px solid transparent}.it .capy{height:78px;overflow:hidden;border-radius:8px;pointer-events:none}.it b{font-size:14px;line-height:1.2;font-weight:600}.it>span{font-size:14px;color:var(--dim);font-weight:400}.it .coin{width:15px;height:15px}.it[aria-pressed=true]{border-color:#fff}.it.lock .capy{opacity:.45}.it .capy *{animation:none!important}
+.scs{display:grid;grid-template-columns:repeat(auto-fill,minmax(100px,1fr));gap:8px}.scs button{background:none;border:2px solid transparent;border-radius:14px;padding:4px 4px 8px;display:grid;gap:4px;text-align:left;font-size:14px;line-height:1.25;align-content:start}.scs .scene{height:70px;border-radius:10px}.scs [aria-pressed=true]{border-color:#fff}.scs button:disabled{opacity:.55}
+.earn{list-style:none;margin:0;padding:0;width:100%;text-align:left}.earn li{display:flex;justify-content:space-between;gap:14px;align-items:center;padding:11px 0;border-top:1px solid var(--line)}.earn li:first-child{border:0}
+.hooray{justify-items:center;text-align:center;gap:14px;position:relative;overflow:hidden}.hooray .pose{width:200px;margin-top:14px}.hooray .grab{justify-self:stretch}.hooray .row{justify-content:center}.sheet .party{position:absolute}
+@media(max-width:1100px){.shopping{grid-template-columns:minmax(0,1fr)}.booth{top:8px}.stage{height:230px}.stage .me{width:196px}}
+@media(max-width:1100px){.hometop>.stack{padding-bottom:10px}}
+@media(max-width:860px){.booth{margin-inline:-4px}.topurse{padding-inline:14px}}
+.capy.lift{background:none;padding:0;border-radius:0;display:block}
+/* fun facts, best times, every year */
+.fact{align-content:stretch;grid-template-rows:auto 1fr auto}.fact .num{font-size:clamp(34px,4.4vw,48px);font-weight:600;letter-spacing:-.03em;line-height:1.05}.fact .stack{min-height:112px;align-content:center}
+.paces .new{font-size:13px;font-weight:600;background:#fff;color:#111;border-radius:99px;padding:2px 9px;margin-left:6px}
+.years [aria-pressed=true]{background:#fff;color:#111;font-weight:600}
+.months{display:grid;grid-template-columns:repeat(12,1fr);gap:6px;height:150px}.months div{display:flex;flex-direction:column;justify-content:flex-end;gap:5px;text-align:center;height:100%}.months i{background:#fff;border-radius:6px;flex:0 1 auto}
