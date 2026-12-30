@@ -1115,6 +1115,23 @@
   function firstCheck() { if (S.ready && S.icuKey && S.fullAt && !S.check && !S.asked2 && !clash && !sheet.open && tab === "home" && !document.hidden) { S.asked2 = today(); write(); openCheck(); } }
   setInterval(firstCheck, 1500);
 
+  // ---------- keeping itself up to date ----------
+  // A new version installs quietly, then the page reloads once she is not in the middle of anything.
+  let newer = false, touched = 0;
+  for (const e of ["pointerdown", "keydown", "scroll"]) addEventListener(e, () => { touched = Date.now(); }, { passive: true, capture: true });
+  function renew() {
+    const typing = /^(INPUT|SELECT|TEXTAREA)$/.test((document.activeElement || {}).tagName || "");
+    if (!newer || !S.ready || sheet.open || tab === "settings" || clash || busy || matching || typing || $(".party") || (!document.hidden && Date.now() - touched < 4000)) return;
+    newer = false; try { sessionStorage.setItem("tab", tab); } catch { /* opens on Home instead */ } location.reload();
+  }
+  try { const t = sessionStorage.getItem("tab"); sessionStorage.removeItem("tab"); if (S.ready && Object.hasOwn(VIEWS, t || "")) tab = t; } catch { /* Home */ }
   rebuild(); settle(); draw(); if (S.ready) enter(); wake();
-  if ("serviceWorker" in navigator && location.protocol === "https:") navigator.serviceWorker.register("sw.js").catch(() => {});
+  if ("serviceWorker" in navigator && location.protocol === "https:") {
+    const sw = navigator.serviceWorker; let had = !!sw.controller;
+    sw.addEventListener("controllerchange", () => { if (had) newer = true; had = true; renew(); });
+    sw.register("sw.js", { updateViaCache: "none" }).then((reg) => {
+      const look = () => { if (!document.hidden) reg.update().catch(() => {}); };
+      document.addEventListener("visibilitychange", look); addEventListener("online", look); setInterval(look, 3e5); setInterval(renew, 2000);
+    }).catch(() => {});
+  }
 })();
