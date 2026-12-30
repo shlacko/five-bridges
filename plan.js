@@ -401,11 +401,11 @@
   }
   /** Picks the reps out of a run's laps: right length, clearly faster than easy, with a rest between.
       Returns [[seconds per mile, heart rate], ...], or [] when the laps do not show them. */
-  function findReps(laps, s, P) {
+  function pickReps(laps, s, P) {
     const set = s.steps.find((x) => x.k === "set"), cut = (P[set.pace][1] + P.easy[0]) / 2;
     const all = (Array.isArray(laps) ? laps : []).map((l, i) => {
       const sec = l.moving_time || l.elapsed_time || 0, mi = l.distance > 0 ? l.distance / 1609.344 : (l.average_speed || 0) * sec / 1609.344;
-      return { i, sec, pace: mi > 0 ? sec / mi : 0, hr: l.average_heartrate || 0 };
+      return { i, sec, pace: mi > 0 ? sec / mi : 0, hr: l.average_heartrate || 0, at: [l.start_index, l.end_index] };
     }).filter((l) => l.pace > 0 && l.pace <= cut && l.sec >= set.min * 42 && l.sec <= set.min * 81);
     let best = [];
     const speed = (x) => x.reduce((t, l) => t + 1 / l.pace, 0) / x.length;
@@ -414,8 +414,11 @@
       for (const l of all.slice(from)) if (run.length < set.n && (!run.length || l.i - run.at(-1).i > 1)) run.push(l);
       if (run.length > best.length || (run.length === best.length && speed(run) > speed(best))) best = run;
     });
-    return best.map((l) => [Math.round(l.pace), Math.round(l.hr)]);
+    return best;
   }
+  const findReps = (laps, s, P) => pickReps(laps, s, P).map((l) => [Math.round(l.pace), Math.round(l.hr)]);
+  /** Where those reps sit in the recording: [first, last] positions. */
+  const repSpans = (laps, s, P) => pickReps(laps, s, P).map((l) => l.at).filter(([x, y]) => x >= 0 && y > x);
   /** The fastest stretch of whole laps that adds up to about 5 kilometers, as [[seconds for 5 km, heart rate]], or []. */
   function findTest(laps) {
     const all = (Array.isArray(laps) ? laps : []).map((l) => ({ sec: l.moving_time || l.elapsed_time || 0, m: l.distance || 0, hr: l.average_heartrate || 0 })).filter((l) => l.sec > 0 && l.m > 0);
@@ -465,13 +468,108 @@
       const heart = hot >= r.r.length / 2 && hot ? ` Your heart went above ${Math.round(r.z)} bpm in ${hot} of them, so ease off next time even if the pace looks right.` : hot ? ` Your heart climbed above ${Math.round(r.z)} bpm in rep${hot > 1 ? "s" : ""} ${high.join(" and ")}, so start a little easier.` : "";
       return { head: `${ok} of ${r.n} on target`, kept: ok > r.n / 2,
         say: (fast.length && fast.length >= slow.length ? `${names(fast)} a bit fast. Next time, hold back so every rep feels the same.`
-          : slow.length ? `${names(slow)} a bit slow. Heat, hills and tired legs all do that, so do not chase it.` : heart ? "The pace was right." : "Smooth and controlled. That is exactly how reps should go.") + fade + heart + seen };
+          : slow.length ? `${names(slow)} a bit slow. Heat, hills and tired legs all do that, so do not chase it.` : heart ? "The pace was right." : "Smooth and controlled. That is exactly how reps should go.") + fade + heart + seen,
+        base: (fast.length && fast.length >= slow.length ? `${names(fast)} a bit fast. Next time, hold back so every rep feels the same.` : slow.length ? `${names(slow)} a bit slow. Heat, hills and tired legs all do that, so do not chase it.` : "Every rep was smooth and controlled. That is exactly how reps should go.") + fade + seen };
     }
     const pace = ran.mi > 0 && ran.min > 0 ? ran.min * 60 / ran.mi : 0, kept = pace > 0 && pace >= r.p[0] - EASY_GRACE;
     if (pace && !kept) return { head: "A bit fast", say: r.t === "longrun" ? "Slow long runs work better. Save the speed for your rep days." : "Easy days are for recovering. Slow down until you can chat in full sentences, and the reps will feel better.", kept };
     if (short) return { head: "Cut short", say: "That still counts. Carry on with the next one.", kept };
     if (ran.min > r.m * 1.3 && ran.min > r.m + 10) return { head: "Longer than planned", say: "The plan is enough on its own. Save the extra for the big days.", kept };
-    return pace ? { head: "On target", say: r.h && ran.hr > r.h + 5 ? `Right pace, but your heart was working harder than an easy run needs. Aim for under ${Math.round(r.h)} bpm and slow down if it climbs.` : r.t === "longrun" ? "Slow and steady, just as planned." : "Nice and easy, just as planned.", kept } : null;
+    return pace ? { head: "On target", say: r.h && ran.hr > r.h + 5 ? `Right pace, but your heart was working harder than an easy run needs. Aim for under ${Math.round(r.h)} bpm and slow down if it climbs.` : r.t === "longrun" ? "Slow and steady, just as planned." : "Nice and easy, just as planned.", base: r.t === "longrun" ? "Slow and steady, just as planned." : "Nice and easy, just as planned.", kept } : null;
+  }
+
+  // ---- sleep, HRV and resting heart rate ----
+  /** list: [{ d: date, v: HRV, r: resting heart rate, s: hours slept }]. Compares today with her own last 60 days.
+      Gives { now, v, r, s: { x: today, lo, hi: her usual range, is: "ok" | "low" | "high" } or null, flags, easier, why }. */
+  function ready(list, t) {
+    const l = (list || []).filter((x) => x.d <= t && x.d >= add(t, -60)), now = l.find((x) => x.d === t) || {}, past = l.filter((x) => x.d < t);
+    const look = (k, least, wide) => {
+      const seen = past.map((x) => x[k]).filter((x) => x > 0), x = now[k] > 0 ? now[k] : 0; if (seen.length < 10) return x ? { x, lo: 0, hi: 0, is: "ok", soon: true } : null;
+      const m = mean(seen), sd = Math.sqrt(mean(seen.map((q) => (q - m) ** 2))), w = Math.max(least(m), wide * sd), lo = m - w, hi = m + w;
+      return { x, lo, hi, usual: m, is: !x ? "none" : x < lo ? "low" : x > hi ? "high" : "ok" };
+    };
+    const v = look("v", (m) => m * 0.12, 1.5), r = look("r", () => 5, 1.5), s = look("s", () => 1, 1.5), short = now.s > 0 && (now.s < 6 || (s && s.usual && now.s < s.usual - 1.5 && now.s < 7));
+    if (s && s.x && !s.soon) s.is = short ? "low" : s.is === "high" ? "high" : "ok"; else if (s && short) s.is = "low";
+    const flags = [short && "you slept less than you need", v && v.is === "low" && "your HRV is lower than usual", v && v.is === "high" && "your HRV is much higher than usual", r && r.is === "high" && "your resting heart rate is up"].filter(Boolean);
+    const words = flags.length > 1 ? `${flags.slice(0, -1).join(", ")} and ${flags.at(-1)}` : flags[0] || "";
+    return { v, r, s, flags, easier: flags.length > 0, ill: !!(r && r.is === "high" && flags.length > 1), why: words && words[0].toUpperCase() + words.slice(1) };
+  }
+  /** Five heart rate zones that agree with the limits used everywhere else in the app. */
+  function hrZones(z) {
+    if (!z) return []; const lo = Math.round(z.easy * 0.92), [a, b] = z.reps;
+    return [["1", "Very easy", "Warming up, walking breaks", 0, lo - 1], ["2", "Easy", "Easy runs and long runs", lo, z.easy], ["3", "Steady", "Marathon pace", z.easy + 1, a - 1], ["4", "Reps", "Your rep days", a, b], ["5", "Hard", "5K tests and races only", b + 1, 0]].map(([n, name, use, from, to]) => ({ n, name, use, from, to }));
+  }
+
+  // ---- one whole run, minute by minute ----
+  const plural = (n, w) => `${n} ${w}${n === 1 ? "" : "s"}`;
+  const mean = (l) => (l.length ? l.reduce((t, x) => t + x, 0) / l.length : 0);
+  /** Turns a recording into about 150 points: { len: minutes, pts: [{ m, p: seconds a mile, h: bpm }], spans: [[from, to]] }.
+      Pauses are cut out. 0 means there was no reading. null: nothing useful in it. */
+  function trace(streams, spans) {
+    const get = (k) => { const s = (Array.isArray(streams) ? streams : []).find((x) => x && x.type === k); return s && Array.isArray(s.data) ? s.data : null; };
+    const T = get("time"), H = get("heartrate"), V = get("velocity_smooth"), M = get("distance"); if (!T || T.length < 60 || !(H || V || M)) return null;
+    const at = [0]; for (let i = 1; i < T.length; i++) { const d = T[i] - T[i - 1]; at.push(at[i - 1] + (d > 0 && d <= 30 ? d : 0)); }
+    const all = at.at(-1); if (!(all >= 300)) return null;
+    const step = Math.max(15, all / 150), box = [...Array(Math.ceil(all / step))].map(() => ({ s: 0, m: 0, h: 0, hs: 0 }));
+    for (let i = 1; i < T.length; i++) {
+      const d = at[i] - at[i - 1]; if (!d) continue;
+      const b = box[Math.min(box.length - 1, Math.floor(at[i - 1] / step))], go = M ? M[i] - M[i - 1] : V ? V[i] * d : 0, h = H ? +H[i] : 0;
+      b.s += d; if (go > 0 && go < d * 9) b.m += go; if (h > 40 && h < 230) { b.h += h * d; b.hs += d; }
+    }
+    const pts = box.map((b, i) => ({ m: (i + 0.5) * step / 60, p: b.m / b.s > 0.9 ? Math.round(b.s / b.m * 1609.344) : 0, h: b.hs > b.s / 2 ? Math.round(b.h / b.hs) : 0 })).filter((x, i) => box[i].s > 0);
+    // One odd reading should not make a peak.
+    const calm = pts.map((x, i) => { const n = pts.slice(Math.max(0, i - 1), i + 2).map((q) => q.h).filter(Boolean).sort((q, z) => q - z); return { ...x, h: x.h && n.length === 3 ? n[1] : x.h }; });
+    if (!calm.some((x) => x.h || x.p)) return null;
+    return { len: all / 60, pts: calm, spans: (spans || []).filter(([x, y]) => x >= 0 && y > x && y <= at.length).map(([x, y]) => [at[x] / 60, at[Math.min(y, at.length - 1)] / 60]) };
+  }
+  /** What her heart did in one finished run. tr: from trace(), or null. r: what was asked. ran: { hr, min, mi }.
+      o: { easy, reps: heart limits if known, race: minutes before planned race pace, feel }.
+      Gives { heart, next: sentences, limit, good: share or null, drift: { from, by } or null, steady }. */
+  function review(tr, r, ran, o) {
+    o = o || {}; const set = isReps(r.t), top = Math.round((set ? r.z || o.reps : r.h || o.easy) || 0), min = (x) => plural(Math.max(1, Math.round(x)), "minute"), cause = "Heat, thirst, hills and tired legs all do that.";
+    const out = (heart, next, more) => ({ heart, next: (o.feel === "hard" ? "You said it felt too hard, so take the next one gently. " : "") + next, limit: top, good: null, drift: null, steady: false, ...more });
+    // Praise for the heart must not hide advice about the pace.
+    const AGAIN = o.pace === "fast" ? (set ? "Start at the slow end of your pace. Your heart is ready, your legs need the control." : "Slow the pace a little, even though your heart coped.") : o.pace === "slow" ? "Same effort again. The pace will come." : "Do exactly this again.";
+    if (r.t === "race" || r.t === "test") {
+      const h = tr ? Math.max(0, ...tr.pts.map((x) => x.h)) : 0, x = tr ? tr.pts.filter((q) => q.p) : [], k = Math.floor(x.length / 3), d = r.t === "race" && k > 5 ? mean(x.slice(-k).map((q) => q.p)) / mean(x.slice(0, k).map((q) => q.p)) - 1 : 0;
+      return out((h ? `It peaked at ${h} bpm. ` : ran.hr ? `It averaged ${Math.round(ran.hr)} bpm. ` : "") + "A high heart rate is right for a hard day like this." + (d > 0.05 ? " You slowed in the last third, which happens to most people." : d && d < 0.01 ? " You held your pace to the end, which is rare." : ""), "Take the next few days easy. This one takes time to recover from.");
+    }
+    if (set) {
+      const hrs = (r.r || []).map(([, h]) => h), known = hrs.length > 1 && hrs.every((h) => h > 0);
+      if (!known) {
+        if (!tr || !tr.pts.some((x) => x.h)) return out(ran.hr ? `It averaged ${Math.round(ran.hr)} bpm over the whole run, rests included. With laps from your watch I can look at each rep.` : "I have no heart rate for this one, so go by feel: you should finish able to do two more reps.", "Keep every rep at the same effort.");
+        const high = tr.pts.filter((x) => top && x.h > top + 3), m = high.length * tr.len / tr.pts.length;
+        return out(!top ? `It peaked at ${Math.max(...tr.pts.map((x) => x.h))} bpm.` : m >= 2 ? `It was above ${top} bpm for about ${min(m)}. That is harder than these reps need.` : `It stayed under ${top} bpm. That is the right effort for reps.`, m >= 2 ? "Start the first rep slower, and let the later ones come to you." : AGAIN, { good: top ? 1 - high.length / tr.pts.length : null });
+      }
+      // The first rep always reads low while the heart catches up, so compare from the second one.
+      const from = hrs.length > 3 ? 1 : 0, base = hrs[from], last = hrs.at(-1), by = Math.round(last - base), faster = r.r.at(-1)[0] < r.r[from][0] - 6, hot = top ? hrs.filter((h) => h > top + 3).length : 0;
+      const at = hrs.findIndex((h, i) => i > from && h >= base + 5 && hrs.slice(i).every((q) => q >= base + 4)), drift = by >= 7 && !faster && at > 0 ? { by, rep: at + 1, from: tr && tr.spans.length === hrs.length ? tr.spans[at][0] : null, to: tr && tr.spans.length ? tr.spans.at(-1)[1] : 0 } : null;
+      const drops = tr && tr.spans.length === hrs.length ? tr.spans.slice(0, -1).map(([, e], i) => { const pk = Math.max(0, ...tr.pts.filter((x) => x.h && x.m >= e - 1 && x.m <= e + 0.3).map((x) => x.h)), lo = tr.pts.filter((x) => x.h && x.m >= e && x.m <= tr.spans[i + 1][0] + 0.4).map((x) => x.h); return pk && lo.length ? pk - Math.min(...lo) : 0; }).filter((x) => x > 0) : [], drop = drops.length ? Math.round(mean(drops)) : 0;
+      const range = top ? (hot ? `It was in a good range for ${hrs.length - hot} of ${hrs.length} reps and above ${top} bpm in ${hot === 1 ? `rep ${hrs.findIndex((h) => h > top + 3) + 1}` : `${hot} of them`}.` : `It stayed in a good range in every rep, under ${top} bpm.`) : `It averaged ${Math.round(mean(hrs))} bpm in the reps.`;
+      const say = drift ? (drift.rep === hrs.length ? ` It jumped about ${by} beats in the last rep, at the same pace.` : ` It drifted up from rep ${drift.rep}, about ${by} beats higher by the end at the same pace.`) : by >= 7 && faster ? ` It rose ${by} beats toward the end because you sped up.` : hrs.length > 2 && !hot && Math.abs(by) <= 4 ? " It was steady from rep to rep, which is excellent." : "";
+      const rest = drop >= 12 ? ` It dropped about ${drop} beats in each rest, so you recover well.` : drop && drop < 7 ? " It barely came down in the rests, a sign the reps were too hard." : "";
+      return out(range + say + rest, hot >= hrs.length / 2 ? "Slow every rep by about 10 seconds a mile, and let your heart rate decide." : drift ? "Start the first reps at the slow end of your pace, so the last ones cost less." : hot ? "Start a little easier, so the last rep feels like the first." : by >= 7 && faster ? "Hold the same pace on every rep, and save the fast finish for a race." : AGAIN, { good: top ? 1 - hot / hrs.length : null, drift, steady: !drift && !hot && hrs.length > 2 && Math.abs(by) <= 4 });
+    }
+    // Easy and long runs. The first minutes are left out: hearts and wrist sensors both take a while to settle.
+    const warm = tr ? Math.min(10, tr.len * 0.2) : 0, end = tr ? Math.min(tr.len, o.race > 0 ? o.race : tr.len) : 0, x = tr ? tr.pts.filter((q) => q.h && q.m >= warm && q.m <= end) : [];
+    if (x.length < 12) {
+      if (!ran.hr) return out("I have no heart rate for this one, so go by feel: you should be able to chat the whole way.", "Keep it chatty.");
+      const over = top && ran.hr > top + 5;
+      return out(`It averaged ${Math.round(ran.hr)} bpm. ${!top ? "" : over ? `That is above your easy limit of ${top}.` : `That is a good easy range for you, under ${top}.`}`.trim(), over ? `Slow down, or walk for a minute, when you pass ${top} bpm.` : AGAIN);
+    }
+    const part = (i) => x.slice(Math.floor(x.length * i / 3), Math.floor(x.length * (i + 1) / 3)), hr = (l) => mean(l.map((q) => q.h)), pc = (l) => mean(l.map((q) => q.p).filter(Boolean)), A = part(0), C = part(2);
+    const base = hr(A), by = Math.round(hr(C) - base), quick = pc(A) && pc(C) ? pc(C) / pc(A) - 1 : 0, long = x.at(-1).m - x[0].m >= 18;
+    let drift = null;
+    if (long && by >= 6 && quick >= -0.02) {
+      const i = x.findIndex((q, k) => q.h >= base + 4 && x.slice(k).filter((z) => z.h >= base + 3).length >= (x.length - k) * 0.8);
+      drift = { by, from: x[Math.max(0, i)].m, to: end };
+    }
+    const high = top ? x.filter((q) => q.h > top + 2) : [], good = top ? 1 - high.length / x.length : null, over = high.length * tr.len / tr.pts.length, steady = long && Math.abs(by) <= 4;
+    const early = end < tr.len - 1, whole = early ? "until your race pace part" : "the whole way";
+    const range = !top ? `It averaged ${Math.round(hr(x))} bpm once you were warm.` : good >= 0.98 ? `It stayed in your easy range, under ${top} bpm, ${whole}.` : good >= 0.5 ? `It was in your easy range, under ${top} bpm, for ${Math.round(good * 100)}% of ${early ? "the easy part" : "the run"}.` : `It was above your easy limit of ${top} bpm for about ${min(over)}.`;
+    const say = drift ? ` It started drifting up around minute ${Math.round(drift.from)}, and ended about ${by} beats higher ${quick > 0.03 ? "even though you slowed down" : "at the same pace"}. ${cause}` : by >= 6 && long ? ` It rose about ${by} beats because you sped up.` : steady && (good === null || good >= 0.85) ? (early ? " It was steady too, which is excellent. A climb during race pace is normal." : " It was steady from start to finish, which is excellent.") : "";
+    const next = good !== null && good < 0.5 ? `Slow down, or walk for a minute, whenever you pass ${top} bpm. Slower is the right pace for easy days.` : drift ? (r.t === "longrun" ? "Run the first 20 minutes slower than you want to, and drink early." : "Start a little slower, especially on a warm day.") : by >= 6 && long ? "Keep the same easy pace to the end. The fast days come soon enough." : good !== null && good < 0.85 ? `Ease off when you get close to ${top} bpm.` : AGAIN;
+    return out(range + say, next, { good, drift, steady });
   }
 
   // ---- her period, if she chooses to keep track ----
@@ -518,6 +616,6 @@
   }
 
   root.Plan = { RACE, BLOCK_WEEKS, BLOCK_START, DIST, FULL_MI, TYPES, PHASES, TAG, ymd, day, add, monday, between, paces, mmss, hmm,
-    paceText, durText, target, findReps, findTest, fitOf, fitFromRun, repIs, judge, marks, report, cycle, levelOn, progress, checkin, heart, raceTime, build, tell, miles, bars, lines, icuText, icuEvents, isReps };
+    paceText, durText, target, findReps, findTest, fitOf, fitFromRun, repIs, judge, marks, report, cycle, repSpans, trace, review, ready, hrZones, levelOn, progress, checkin, heart, raceTime, build, tell, miles, bars, lines, icuText, icuEvents, isReps };
   if (typeof module !== "undefined") module.exports = root.Plan;
 })(typeof window !== "undefined" ? window : globalThis);

@@ -16,7 +16,7 @@
     start: null, ready: false, log: {}, moves: {}, acts: [], hidden: 0, icuKey: "", lastSync: null,
     care: {}, ask: true, asked: "", liftDays: [], capy: "Capy", motion: "auto", doc: {}, joined: false, matched: null,
     res: {}, coin: {}, own: {}, wear: null, told: 0,
-    tune: {}, check: null, fullAt: null, best: {}, hr: null, asked2: "", cycle: null });
+    tune: {}, check: null, fullAt: null, best: {}, hr: null, asked2: "", cycle: null, zone: null, well: [], welled: "" });
   // Older saves and backups lack the newer fields: fill them in, never drop what is there.
   const fill = (d) => ({ ...blank(), ...d, profile: { ...blank().profile, ...d.profile } });
   let S = blank(), canSave = true;
@@ -29,8 +29,8 @@
   // ---------- one plan on two phones ----------
   // Everything both phones share is a flat list of small entries, each with the time it was last
   // changed. Merging two copies keeps the newer version of every entry, so changes to different
-  // things on different phones all survive. The API key, the animation choice and her period dates stay on each phone.
-  const GROUPS = ["log", "moves", "care", "res", "coin", "own", "tune"], SINGLES = ["profile", "start", "capy", "ask", "asked", "wear", "check"];
+  // things on different phones all survive. The API key, the animation choice, her period dates and her sleep numbers stay on each phone.
+  const GROUPS = ["log", "moves", "care", "res", "coin", "own", "tune"], SINGLES = ["profile", "start", "capy", "ask", "asked", "wear", "check", "zone"];
   const mine = (k) => SINGLES.includes(k) || GROUPS.includes(k.split(":")[0]);
   function flat() {
     const out = {};
@@ -59,6 +59,7 @@
     if (typeof get("ask") === "boolean") S.ask = get("ask");
     if (typeof get("asked") === "string") S.asked = get("asked");
     S.wear = get("wear") && typeof get("wear") === "object" ? get("wear") : null;
+    S.zone = get("zone") && typeof get("zone") === "object" ? get("zone") : null;
     S.check = get("check") && typeof get("check") === "object" ? get("check") : null;
     for (const g of GROUPS) S[g] = {};
     for (const k in doc) { const i = k.indexOf(":"), g = k.slice(0, i); if (i > 0 && GROUPS.includes(g) && doc[k][1]) S[g][k.slice(i + 1)] = doc[k][1]; }
@@ -99,8 +100,43 @@
   const fresh = (s, act) => { const r = S.res[s.id]; return !!r && r.t === s.type && r.a === (act ? act.id : ""); };
   const resOf = (s) => (fresh(s, runOn(s.date)) ? S.res[s.id] : null);
   // A heart rate from her own test beats the one intervals.icu guessed.
-  const limit = () => (S.check && S.check.lt) || (S.hr && (S.hr[0] || S.hr[1] * 0.885)) || 0;
-  const zones = () => (S.check && S.check.lt ? P.heart(S.check.lt, 0) : S.hr ? P.heart(S.hr[0], S.hr[1]) : null);
+  // Her own numbers from Settings beat everything. An age only fills in when nothing better is known.
+  const own1 = () => { const z = S.zone || {}; return z.lt > 0 ? [+z.lt, 0] : z.max > 0 ? [0, +z.max] : null; }, aged = () => (S.zone && S.zone.age > 0 ? [0, Math.round(208 - 0.7 * S.zone.age)] : null);
+  const beats = () => own1() || (S.check && S.check.lt ? [S.check.lt, 0] : null) || (S.hr && (S.hr[0] || S.hr[1]) ? S.hr : null) || aged();
+  const limit = () => { const b = beats(); return b ? b[0] || b[1] * 0.885 : 0; };
+  const zones = () => { const b = beats(); return b ? P.heart(b[0], b[1]) : null; };
+  const zoneFrom = () => (own1() ? "from the numbers you typed in" : S.check && S.check.lt ? "from your own runs and tests" : S.hr && (S.hr[0] || S.hr[1]) ? "estimated from your intervals.icu settings" : "a rough estimate from your age");
+  const HUES = ["#8f8d92", "var(--easy)", "#fff", "var(--reps)", "var(--run)"];
+  function zoneList() {
+    const z = P.hrZones(zones()); if (!z.length) return `<p>I need one number to work out your zones: your highest heart rate, or your age.</p><div><button type="button" data-tab="settings">Add it in Settings</button></div>`;
+    return `<ul class="zones">${z.map((x, i) => `<li style="--c:${HUES[i]}"><b>${x.n}</b><span>${x.name}<small>${x.use}</small></span><b class="num">${!x.from ? `under ${x.to + 1}` : !x.to ? `over ${x.from - 1}` : `${x.from}–${x.to}`}</b></li>`).join("")}</ul><p class="dim small">Beats per minute, ${zoneFrom()}. A 5K test makes them more exact, and you can change them in Settings.</p>`;
+  }
+  // ---------- sleep, HRV and resting heart rate ----------
+  const wellNow = () => P.ready(S.well, today());
+  async function getWell() {
+    try {
+      const d = await icu(`wellness?oldest=${P.add(today(), -60)}&newest=${today()}`); if (!Array.isArray(d)) return;
+      // Apple Watches send one kind of HRV and most others another, and the two must never be mixed.
+      const n = (k) => d.filter((x) => x[k] > 0).length, k = n("hrvSDNN") > n("hrv") ? "hrvSDNN" : "hrv", num = (x, lo, hi) => (+x >= lo && +x <= hi ? Math.round(x * 10) / 10 : 0);
+      S.well = d.map((x) => ({ d: String(x.id || "").slice(0, 10), v: num(x[k], 5, 300), r: num(x.restingHR, 28, 120), s: num(x.sleepSecs / 3600, 1, 16) })).filter((x) => isDay(x.d) && (x.v || x.r || x.s)); S.welled = today(); write();
+    } catch { /* The rest of the app works without it. */ }
+  }
+  /** Offers an easier day after a bad night. It never changes anything by itself. */
+  function readyCard(s, st) {
+    if (!s || st.done || s.type === "race" || s.eased || toning() || S.okay === today() || S.asked === today()) return "";
+    const w = wellNow(); if (!w.easier) return "";
+    return `<div class="msg stack"><p><b>Want an easier day?</b> ${w.why}. ${w.ill ? "If you feel ill, rest instead." : s.type === "easy" ? "A shorter run is plenty." : "The hard work can wait. If you feel good, run as planned."}</p><div class="row"><button class="go" type="button" data-act="easier">Make today easier</button><button type="button" data-act="keepday">Keep it as planned</button>${w.ill ? `<button class="quiet" type="button" data-act="unwell">I feel ill</button>` : ""}</div></div>`;
+  }
+  function wellCard() {
+    const w = wellNow(), t = today(), any = S.well.length && [w.v, w.r, w.s].some(Boolean);
+    if (!any) return S.icuKey ? `<section class="card"><h2>Recovery</h2><p>Your sleep, HRV and resting heart rate show up here once your watch sends them to intervals.icu.</p><p class="dim small">On intervals.icu, open Settings, find your watch, and turn on wellness data. Not every watch sends all three.</p></section>` : "";
+    const hm = (h) => `${Math.floor(h + 1 / 120)} h ${String(Math.round(h * 60) % 60).padStart(2, "0")}`, days = [...Array(14)].map((_, i) => P.add(t, i - 13));
+    const one = (name, k, q, show, unit, words) => { if (!q) return "";
+      const pts = days.map((d, i) => [i, (S.well.find((x) => x.d === d) || {})[k] || 0]).filter((x) => x[1]), all = [...pts.map((x) => x[1]), ...(q.hi ? [q.lo, q.hi] : [])], lo = Math.min(...all), hi = Math.max(...all), Y = (v) => (hi === lo ? 50 : 92 - (v - lo) / (hi - lo) * 84), last = pts.at(-1);
+      return `<div class="stat3"><span>${name}</span><b class="num">${q.x ? show(q.x) : "–"}${q.x && unit ? ` <small>${unit}</small>` : ""}</b><div class="spark" aria-hidden="true">${q.hi ? `<i class="goal" style="top:${Y(q.hi).toFixed(1)}%;height:${(Y(q.lo) - Y(q.hi)).toFixed(1)}%"></i>` : ""}<svg viewBox="0 0 13 100" preserveAspectRatio="none"><polyline points="${pts.map(([i, v]) => `${i},${Y(v).toFixed(1)}`).join(" ")}"/></svg>${last ? `<i class="end${q.is === "low" && k !== "r" || q.is === "high" && k !== "s" ? " off" : ""}" style="left:${(last[0] / 13 * 100).toFixed(1)}%;top:${Y(last[1]).toFixed(1)}%"></i>` : ""}</div><span class="small dim">${q.soon ? "Learning what is usual for you" : `${q.is === "none" ? "Not in yet today" : words[q.is]}. Usual: ${k === "s" ? hm(q.usual) : `${Math.round(q.lo)}–${Math.round(q.hi)}`}`}</span></div>`; };
+    return `<section class="card"><div class="row apart"><h2>Recovery</h2><span class="dim small">Last 14 days</span></div><div class="three">${one("Sleep", "s", w.s, hm, "", { ok: "A good night", low: "Short night", high: "Longer than usual" })}${one("HRV", "v", w.v, (x) => Math.round(x), "ms", { ok: "In your usual range", low: "Lower than usual", high: "Higher than usual" })}${one("Resting heart rate", "r", w.r, (x) => Math.round(x), "bpm", { ok: "In your usual range", low: "Lower than usual", high: "Higher than usual" })}</div>
+      <p class="dim small">${w.easier ? "Today I can make your run easier if you want." : "Compared with your own last 60 days, not with other people."} HRV is the tiny change in time between heartbeats. A number far from your usual can mean you need more rest.</p></section>`;
+  }
   const lapped = (s) => P.isReps(s.type) || s.type === "test";
   /** Her 5K time from a test, typed in or read from the laps: [seconds, heart rate], or null. */
   const fiveOf = (s) => { const l = S.log[s.id] || {}, r = resOf(s), got = r && r.r && r.r[0]; return l.five > 0 ? [l.five, (got && got[1]) || 0] : got || null; };
@@ -178,6 +214,7 @@
   const coins = (n) => `<span class="amt">${COIN}<b class="num">${n}</b><span class="sr"> coins</span></span>`;
   const dressed = (pose, m) => window.Capy(pose, m, S.wear);
   /** Capy, next to a bubble that explains the workout in his own words. */
+  const plainTells = (s) => { const d = document.createElement("div"); d.innerHTML = tells(s); return $(".talk", d).innerHTML; };
   function tells(s) {
     const w = weekOf(s.date), near = (n) => allSessions().find((x) => x.date === P.add(s.date, n)), last = allSessions().filter((x) => x.type === s.type && x.date < s.date && !x.eased && !weekOf(x.date).down).at(-1);
     const t = P.tell(s, w, { before: near(-1), after: near(1), reps: w.sessions.some((x) => x.date === s.date && P.isReps(x.type)), last: weekOf(s.date).down ? null : last }), pose = s.type === "lift" ? "lift" : P.isReps(s.type) || s.type === "test" ? "reps" : s.type;
@@ -310,6 +347,7 @@
     return `<div class="wrap">${top1(left)}<div class="hometop"><div class="stack">${head("New York City Marathon", `Sunday, November 7, 2027${left >= 0 && w ? `. ${where(w)}.` : ""}`)}<div><button type="button" class="topurse" data-tab="shop">${coins(purse())}<span>${esc(S.capy)}'s shop</span></button></div></div>${capybara(s, st, x, w, left)}</div>
       <div class="top"><section class="card far">${big}<p>${left < 0 ? "All 18 weeks are behind you." : n ? esc(w.say) : `Base weeks for now. Your 18-week block starts ${fmt(P.BLOCK_START, { month: "long", day: "numeric" })}.`}</p></section>
         <section class="card day1${s ? " neon" : ""}"${s ? ` style="--c:${own(s)}"` : ""}>${day}${left < 0 ? "" : `<div class="row foot"><button class="go" type="button" data-tab="today">See today</button>${x ? `<span class="with">${ICON}${lifted(x) ? "Lifting done" : "Lifting too"}</span>` : ""}</div>`}</section></div>
+      ${wellCard()}
       <div class="two">${factCard()}${bestCard() || road2(list, t)}</div>
       <section class="card"><h2>Your numbers</h2><dl class="nums">
         ${stat("Marathon estimate today", `${P.hmm(pace.finish[0])}–${P.hmm(pace.finish[1])}`)}
@@ -318,16 +356,16 @@
         ${stat("Miles so far", Math.round(sum(list, "mi")), "mi")}
         ${stat("Runs done", list.length)}
         ${stat("Lifts done", allLifts().filter(lifted).length)}</dl></section>
-      <div class="two">${bestCard() ? road2(list, t) : heartCard()}
-        <section class="card"><h2>Your paces</h2><ul class="paces">
+      <div class="two"><section class="card"><h2>Your paces</h2><ul class="paces">
           <li style="--c:var(--easy)"><span>Easy</span><b class="num">${P.paceText(pace.easy)}</b></li>
           <li style="--c:var(--reps)"><span>Reps</span><b class="num">${P.mmss(pace.short[0])}–${P.mmss(pace.long[1])}</b></li>
           <li style="--c:var(--run)"><span>Long run</span><b class="num">${P.paceText(pace.easy)}</b></li>
-          <li style="--c:var(--race)"><span>Race day</span><b class="num">${P.paceText(pace.race)}</b></li></ul><p class="dim small">Minutes per mile, from your race time${S.profile.fit > 0 ? " and eased to fit you today" : S.profile.fit < 0 ? " and how much fitter you are now" : ""}.${zones() ? ` Easy runs under about ${zones().easy} bpm, reps ${zones().reps.join("–")} bpm.` : ""}</p>${HOWPACE}</section></div>
+          <li style="--c:var(--race)"><span>Race day</span><b class="num">${P.paceText(pace.race)}</b></li></ul><p class="dim small">Minutes per mile, from your race time${S.profile.fit > 0 ? " and eased to fit you today" : S.profile.fit < 0 ? " and how much fitter you are now" : ""}.</p>${HOWPACE}</section>
+        ${heartCard()}</div>${bestCard() ? road2(list, t) : ""}
       ${S.icuKey ? "" : connect()}</div>`;
   }
   const road2 = (list, t) => `<section class="card"><h2>Every week to race day</h2>${road(list, t)}</section>`;
-  const heartCard = () => { const z = zones(); return `<section class="card"><h2>Heart rate guide</h2>${z ? `<ul class="paces"><li style="--c:var(--easy)"><span>Easy and long runs</span><b class="num">under ${z.easy}</b></li><li style="--c:var(--reps)"><span>Reps</span><b class="num">${z.reps.join("–")}</b></li></ul><p class="dim small">Beats per minute, from ${S.check && S.check.lt ? "your own numbers" : "the heart rate settings in intervals.icu"}.</p>` : `<p>Easy runs: you can talk in full sentences. Reps: a short sentence at a time.</p>${S.icuKey ? "" : `<p class="dim">Connect intervals.icu to see your own numbers here.</p>`}`}</section>`; };
+  const heartCard = () => `<section class="card" id="zones"><h2>Your heart rate zones</h2>${zoneList()}</section>`;
   const HOWPACE = `<details><summary>How do my paces change?</summary><div class="stack"><p>Your workouts grow week by week. Your paces only change when your running shows they should, and you always say yes first.</p><ul class="plain"><li><b>Every four weeks or so:</b> a 5K test in an easier week.</li><li><b>In between:</b> if your heart beats less for the same easy miles, you get a small step faster. If it runs too high, a small step slower.</li><li><b>After each rep day:</b> how it felt adds or takes away a rep. The pace stays the same.</li></ul></div></details>`;
   const hms = (q) => `${q >= 3600 ? Math.floor(q / 3600) + ":" : ""}${q >= 3600 ? String(Math.floor(q % 3600 / 60)).padStart(2, "0") : Math.floor(q / 60)}:${String(Math.round(q % 60)).padStart(2, "0")}`;
   const connect = () => `<div class="msg row apart"><p>Connect intervals.icu and your runs log themselves.</p><button type="button" data-act="connect">Connect</button></div>`;
@@ -348,7 +386,7 @@
     if (left < 0) return `<div class="wrap">${head("Today")}<section class="card"><strong class="word">Rest</strong><p>You did it. Take two weeks before you run hard again.</p></section></div>`;
     const s = w && w.sessions.find((x) => x.date === t), st = s && status(s), off = w && w.off.find((x) => x.date === t), next = allSessions().find((x) => x.date > t);
     const main = s ? `<section class="card neon" style="--c:${own(s)}"><strong class="word">${st.done ? "Done" : CALL[s.type]}</strong>
-        <p class="what">${esc(s.title)}</p>${tells(s)}${bars(s)}${steps(s)}<p><b>How it should feel:</b> ${esc(P.TYPES[s.type].feel)}</p>
+        <p class="what">${esc(s.title)}</p>${st.done ? replies(s, st, verdict(s, st), reviewOf(s, st)) : tells(s)}${bars(s)}${steps(s)}<p><b>How it should feel:</b> ${esc(P.TYPES[s.type].feel)}</p>
         <div class="row foot"><button class="go" type="button" data-open="${s.id}">${st.done ? "See your run" : "Log this run"}</button></div></section>`
       : `<section class="card"><strong class="word">Rest</strong><p>${off ? "Rest until you feel better. This run is off your plan, and there is no need to make it up." : "No running today. Rest is when your body gets stronger."}</p>
         ${next ? `<h2>Next, ${fmt(next.date, { weekday: "long" })}</h2><p class="what"><i style="background:${own(next)}"></i>${esc(next.title)}</p>${bars(next)}<div class="row foot"><button type="button" data-open="${next.id}">Open workout</button></div>` : ""}</section>`;
@@ -366,8 +404,9 @@
     const lift = w && w.lifts.find((x) => x.date === t);
     return `<div class="wrap">${head(fmt(t, { weekday: "long", month: "long", day: "numeric" }), where(w))}
         ${toning() ? `<div class="msg row apart"><p><b>${S.care[t] === "rest" ? "You are resting." : S.care[t] ? "Today is toned down." : "Your next days are toned down."}</b> ${careEnd()}</p><button type="button" data-act="better">${S.care[t] === "rest" ? "I feel better" : "Back to the full plan"}</button></div>`
-        : S.ask && S.asked !== t && !(st && st.done) ? `<div class="msg row apart"><p><b>How do you feel today?</b></p><div class="row"><button type="button" data-act="good">Good</button><button type="button" data-act="unwell">Not great</button></div></div>` : ""}
-        ${unrated() ? coach() : heads()}
+        : S.ask && S.asked !== t && !(st && st.done) && !readyCard(s, st) ? `<div class="msg row apart"><p><b>How do you feel today?</b></p><div class="row"><button type="button" data-act="good">Good</button><button type="button" data-act="unwell">Not great</button></div></div>` : ""}
+        ${readyCard(s, st)}
+        ${unrated() ? coach() : readyCard(s, st) ? "" : heads()}
         ${tooHard ? `<div class="msg stack"><p><b>Your last two rep days felt too hard.</b> Reps should feel controlled, so let's slow them by 10 seconds a mile.</p><div class="row"><button class="go" type="button" data-act="slow" data-id="${lastReps[1].id}">Slow my reps</button><button type="button" data-act="noslow" data-id="${lastReps[1].id}">Keep them</button></div></div>` : ""}
         <div class="ov">${main}<div class="sidecol">
           ${lift ? `<section class="card"><h2>Then lift</h2>${liftRow(lift)}<p>${esc(lift.why)} ${s ? "Run first, then lift a few hours later if you can." : ""}</p></section>` : ""}
@@ -799,9 +838,69 @@
   function reshop(sel) { draw(); const b = sel && $(sel); if (b) b.focus({ preventScroll: true }); }
   function hop() { const me = $(".stage .capy"); if (me && moving() && me.animate) me.animate([{ transform: "none" }, { transform: "translateY(-16px) scale(1.03)", offset: 0.4 }, { transform: "none" }], { duration: 420, easing: OUT }); }
 
+  // Recordings of finished runs, kept only while the app is open: a run's id -> its trace, null while loading, or false when there is none.
+  const TRACES = new Map();
+  async function getTrace(s, act) {
+    if (TRACES.has(act.id) && TRACES.get(act.id) !== "err") return; TRACES.set(act.id, null);
+    const id = encodeURIComponent(act.id), key = S.icuKey;
+    try {
+      const [st, laps] = await Promise.all([icu(`/activity/${id}/streams.json?types=time,heartrate,velocity_smooth,distance`), P.isReps(s.type) ? icu(`/activity/${id}/intervals`).catch(() => null) : null]);
+      if (key === S.icuKey) TRACES.set(act.id, P.trace(st, laps ? P.repSpans(laps.icu_intervals, s, pace) : []) || false);
+    } catch { TRACES.set(act.id, "err"); }
+  }
+  const traceOf = (s) => { const act = runOn(s.date); const tr = act && TRACES.get(act.id); return tr && tr.pts ? tr : null; };
+  /** "fast" or "slow" when the pace needs a word, whatever her heart did. */
+  function paceOff(s, st) {
+    const r = resOf(s); if (!r) return ""; const m = P.marks({ ...r, h: 0, z: 0, min: st.min, mi: st.mi }), n = (k) => m.filter((x) => x === k).length;
+    return n("fast") && n("fast") >= n("slow") ? "fast" : n("slow") ? "slow" : "";
+  }
+  function reviewOf(s, st) {
+    const z = zones(), l = S.log[s.id] || {}; let race = 0;
+    if (s.racePart) for (const x of s.steps) { if (x.pace === "race") break; race += x.min || 0; }
+    return P.review(traceOf(s), resOf(s) || asked(s, runOn(s.date)), st, { easy: z && z.easy, reps: z && z.reps[1], race, feel: l.feel, pace: paceOff(s, st) });
+  }
+  /** Capy's answer to how it went, in place of what the workout is for. */
+  function replies(s, st, v, w) {
+    return `<section class="tells" aria-label="${esc(S.capy)} on how it went"><div class="talk">${[["How it went", v ? v.base || v.say : "You got it done, and that is what counts most."], ["Your heart rate", w.heart], ["Next time", w.next]].map(([h, q]) => `<p><b>${h}</b>${esc(q)}</p>`).join("")}</div><div class="who">${dressed(P.isReps(s.type) || s.type === "test" ? "reps" : s.type, 4)}</div></section>`;
+  }
+  /** The whole run as two lines over the same minutes: heart rate on top, pace below. */
+  function runChart(s, w) {
+    const act = runOn(s.date), tr = traceOf(s);
+    if (!tr) return !act ? "" : S.icuKey && TRACES.get(act.id) === null ? `<p class="dim" role="status">Loading your whole run…</p>` : TRACES.get(act.id) === "err" ? `<p class="small dim">The graph did not load. Close this and open it again to retry.</p>` : !S.icuKey ? "" : `<p class="small dim">There is no full recording for this run, so there is no graph. That happens when it reaches intervals.icu through Strava.</p>`;
+    const r = resOf(s), pts = tr.pts, X = (m) => (m / tr.len * 100).toFixed(2), set = tr.spans.length > 0, inRep = (m) => tr.spans.some(([q, z]) => m >= q && m <= z), hard = s.type === "race" || s.type === "test", reps = P.isReps(s.type);
+    // Colour only where there is something to say: good, too high, or neither.
+    const kind = (x) => (!w.limit || hard || (reps && set && !inRep(x.m)) ? "n" : x.h > w.limit + (reps ? 3 : 2) ? "hi" : reps && !set ? "n" : "ok");
+    const line = (key, Y, cls) => { let out = "", run = [], was = ""; const put = () => { if (run.length > 1) out += `<polyline class="${was}" points="${run.map((x) => `${X(x.m)},${Y(x[key]).toFixed(1)}`).join(" ")}"/>`; };
+      for (const x of pts) { if (!x[key]) { put(); run = []; was = ""; continue; } const k = cls(x); if (k !== was && run.length) { put(); run = [run.at(-1)]; } was = k; run.push(x); } put(); return out; };
+    const hs = pts.map((x) => x.h).filter(Boolean), ps = pts.map((x) => x.p).filter(Boolean).sort((q, z) => q - z), bands = tr.spans.map(([q, z]) => `<i class="rep" style="left:${X(q)}%;width:${X(z - q)}%"></i>`).join("");
+    let heart = "", speed = "";
+    if (hs.length > 5) {
+      const lo = Math.min(...hs) - 6, hi = Math.max(...hs, w.limit || 0) + 6, Y = (h) => (hi - h) / (hi - lo) * 100, d = w.drift && w.drift.from;
+      heart = `<div class="plot tall">${bands}${d ? `<i class="drift" style="left:${X(d)}%;right:${(100 - X(w.drift.to || tr.len)).toFixed(2)}%"></i><b class="tag" style="${d / tr.len > 0.6 ? `right:${(100 - X(w.drift.to || tr.len)).toFixed(2)}%` : `left:${X(d)}%`}">Drifting</b>` : ""}${w.limit && !hard ? `<i class="limit" style="top:${Y(w.limit).toFixed(1)}%"></i><span class="lim" style="top:${Y(w.limit).toFixed(1)}%">${w.limit}</span>` : ""}
+        <svg viewBox="0 0 100 100" preserveAspectRatio="none" aria-hidden="true">${line("h", Y, kind)}</svg></div>`;
+    }
+    if (ps.length > 5) {
+      const goal = r && r.p && !hard ? r.p : null, at = (q) => ps[Math.floor((ps.length - 1) * q)], lo = Math.min(at(0.02), goal ? goal[0] : 9999) - 15, hi = Math.min(Math.max(at(0.95), goal ? goal[1] : 0) + 15, 1500), Y = (q) => Math.min(100, Math.max(0, (q - lo) / (hi - lo) * 100));
+      speed = `<h4>Pace per mile</h4><div class="plot">${bands}${goal ? `<i class="goal" style="top:${Y(goal[0]).toFixed(1)}%;height:${(Y(goal[1]) - Y(goal[0])).toFixed(1)}%"></i><span class="lim" style="top:${((Y(goal[0]) + Y(goal[1])) / 2).toFixed(1)}%">Plan</span>` : ""}<svg viewBox="0 0 100 100" preserveAspectRatio="none" aria-hidden="true">${line("p", Y, () => "n")}</svg></div>`;
+    }
+    const seen = new Set(pts.filter((x) => x.h).map(kind)), key = [["ok", "", "Good range"], ["hi", "♥", "Too high"]].filter(([k]) => seen.has(k)).map(([k, g, n]) => `<span><i class="k ${k}" aria-hidden="true">${g}</i>${n}</span>`).join("") + (w.drift && w.drift.from ? `<span><i class="k dr" aria-hidden="true"></i>Drifting up</span>` : "") + (set ? `<span><i class="k rp" aria-hidden="true"></i>Rep</span>` : "");
+    const gap = tr.len > 100 ? 15 : tr.len > 50 ? 10 : 5, rows = []; for (let m = 0; m < tr.len - 1; m += gap) { const q = pts.filter((x) => x.m >= m && x.m < m + gap), av = (k) => { const l = q.map((x) => x[k]).filter(Boolean); return l.length ? l.reduce((t, x) => t + x, 0) / l.length : 0; }; rows.push(`<tr><th scope="row">${m} to ${Math.round(Math.min(tr.len, m + gap))} min</th><td>${av("p") ? P.mmss(av("p")) : ""}</td><td>${av("h") ? Math.round(av("h")) : ""}</td></tr>`); }
+    return `<div class="stack whole"><h3>Your whole run</h3><p class="small dim read" id="read">Slide along the graph to see any minute.</p><div class="trace" data-trace="${esc(s.id)}">${heart ? `<h4>Heart rate</h4>${heart}` : ""}${speed}<i class="cur" hidden></i><div class="mins"><span>0 min</span><span>${Math.round(tr.len / 2)}</span><span>${Math.round(tr.len)}</span></div></div>
+      ${key ? `<div class="legend">${key}</div>` : ""}<details><summary>See the numbers</summary><table class="vs"><thead><tr><td></td><th scope="col">Pace</th><th scope="col">Heart rate</th></tr></thead><tbody>${rows.join("")}</tbody></table></details></div>`;
+  }
+  /** Follows her finger or mouse along the graph and reads out that minute. */
+  function scrub(e) {
+    const box = e.target.closest && e.target.closest("[data-trace]"); if (!box) return;
+    const s = find(box.dataset.trace), tr = s && traceOf(s), plot = $(".plot", box); if (!tr || !plot) return;
+    const b = plot.getBoundingClientRect(), o = box.getBoundingClientRect(), f = Math.min(1, Math.max(0, (e.clientX - b.left) / b.width)), m = f * tr.len, x = tr.pts.reduce((q, z) => (Math.abs(z.m - m) < Math.abs(q.m - m) ? z : q));
+    const cur = $(".cur", box); cur.hidden = false; cur.style.left = `${b.left - o.left + x.m / tr.len * b.width}px`;
+    $("#read", sheet).innerHTML = `<b>Minute ${Math.floor(x.m)}</b>${x.h ? `, ${x.h} bpm` : ""}${x.p ? `, ${P.mmss(x.p)} per mile` : ""}`;
+  }
+  sheet.addEventListener("pointermove", scrub); sheet.addEventListener("pointerdown", scrub);
+
   /** Planned against actual, for a finished run. */
   function result(s, st) {
-    const r = resOf(s), v = verdict(s, st), reps = r && r.r && r.r.length ? r.r : null, ran = st.mi && st.min ? st.min * 60 / st.mi : 0;
+    const r = resOf(s), v = verdict(s, st), reps = r && r.r && r.r.length ? r.r : null, ran = st.mi && st.min ? st.min * 60 / st.mi : 0, w = reviewOf(s, st);
     let how = "";
     if (s.type === "test") {
       const five = fiveOf(s); how = five ? `<p>That is <b>${P.mmss(five[0] / P.DIST["5k"])} per mile</b>${five[1] ? ` at ${Math.round(five[1])} bpm` : ""}. The plan expected about ${P.paceText(r ? r.p : pace.test)}.</p>` : `<p class="dim">${st.synced ? "I could not find 5K in your laps. " : ""}Type your 5K time below and I will check your paces.</p>`;
@@ -818,7 +917,7 @@
     const row = (a, b, c) => `<tr><th scope="row">${a}</th><td>${b}</td><td>${c}</td></tr>`;
     const rows = r ? [st.min ? row("Time", r.m ? P.durText(r.m) : "", P.durText(Math.round(st.min))) : "", st.mi ? row("Distance", s.type === "race" ? "26.2 mi" : `About ${+(+r.mi).toFixed(1)} mi`, `${mi1(st.mi)} mi`) : "",
       ran && !lapped(s) ? row("Pace per mile", P.paceText(r.p), P.mmss(ran)) : "", reps ? row("Reps", +r.n, reps.length) : "", st.hr ? row("Heart rate", "", `${Math.round(st.hr)} bpm`) : ""].join("") : "";
-    return `${v ? `<div class="stack verdict" style="--c:${own(s)}"><p class="num">${v.head}</p><p>${v.say}</p></div>` : `<p class="msg"><b>Done.</b>${st.synced ? " From intervals.icu." : !st.mi && s.type !== "race" && s.type !== "test" ? " Add your miles below and I can compare your pace with the plan." : ""}</p>`}${how}
+    return `${v ? `<div class="stack verdict" style="--c:${own(s)}"><p class="num">${v.head}</p></div>` : `<p class="msg"><b>Done.</b>${st.synced ? " From intervals.icu." : !st.mi && s.type !== "race" && s.type !== "test" ? " Add your miles below and I can compare your pace with the plan." : ""}</p>`}${replies(s, st, v, w)}${runChart(s, w)}${how}
       ${rows ? `<div class="stack"><h3>Planned and actual</h3><table class="vs"><thead><tr><td></td><th scope="col">Planned</th><th scope="col">You ran</th></tr></thead><tbody>${rows}</tbody></table></div>` : ""}`;
   }
   function openSession(id) {
@@ -831,7 +930,7 @@
     sheet.innerHTML = `<div class="sheet"><div class="row apart"><p class="dim">${fmt(s.date, { weekday: "long", month: "long", day: "numeric" })}</p><button class="quiet" type="button" data-close>Close</button></div>
       <div class="stack"><h2 id="sheet-title" class="big">${esc(s.title)}</h2><p class="dim">${s.type === "race" ? "" : P.TYPES[s.type].label + ". "}${size(s)}.</p></div>
       ${s.tuned && !st.done && s.date >= today() ? `<div class="msg row apart"><p>${esc(s.why)}</p><button type="button" data-act="untune">Back to the plan</button></div>` : ""}
-      ${st.done ? `<div class="result" data-id="${id}" style="--c:${own(s)}">${result(s, st)}</div>${tells(s)}<details><summary>See the workout</summary><div class="stack">` : tells(s)}
+      ${st.done ? `<div class="result" data-id="${id}" style="--c:${own(s)}">${result(s, st)}</div><details><summary>See the workout</summary><div class="stack">${plainTells(s)}` : tells(s)}
       ${bars(s)}${steps(s)}
       <p><b>How it should feel:</b> ${esc(P.TYPES[s.type].feel)}${P.isReps(s.type) ? " Stop with two more reps in you." : ""}</p>
       ${s.min >= 90 ? `<p><b>Bring food and water:</b> a gel or chews about every 30 to 40 minutes. Practice with what you will use on race day.</p>` : ""}
@@ -873,7 +972,9 @@
       toast(close ? "Moved. Two harder days are now back to back, so keep the first one gentle." : `Moved to ${fmt(m.value, { weekday: "long" })}${S.icuKey ? ". Send to your watch again to update it." : ""}`);
     };
     show();
-    if (st.synced && S.icuKey && lapped(s) && !resOf(s)) getLaps(s).then((ok) => { const box = $(".result", sheet); if (!ok) return; settle(); if (sheet.open && box && box.dataset.id === id) box.innerHTML = result(s, status(s)); });
+    const again = () => { const box = $(".result", sheet); if (sheet.open && box && box.dataset.id === id) box.innerHTML = result(s, status(s)); };
+    if (st.synced && S.icuKey && lapped(s) && !resOf(s)) getLaps(s).then((ok) => { if (ok) { settle(); again(); } });
+    if (st.synced && S.icuKey && !traceOf(s) && TRACES.get(runOn(s.date).id) !== false) { getTrace(s, runOn(s.date)).then(again); again(); }
   }
   sheet.addEventListener("click", (e) => { if (e.target === sheet || e.target.closest("[data-close]")) shut(); });
 
@@ -909,7 +1010,7 @@
     if (beat) S.hr = [+beat.lthr || 0, +beat.athlete_max_hr || 0];
     if (from < recent) S.fullAt = Date.now();
     S.lastSync = Date.now(); write();
-    if (S.ready) { await getLaps(); settle(); await getBests(from < recent); }
+    if (S.ready) { await Promise.all([getLaps(), getWell()]); settle(); await getBests(from < recent); }
     return S.acts.length;
   }
   // ---------- her best times ----------
@@ -1100,6 +1201,9 @@
         ${S.profile.repAdj ? `<div class="msg row apart"><span>Reps are slowed by ${S.profile.repAdj} seconds a mile.</span><button type="button" data-act="resetadj">Undo</button></div>` : ""}
         <div class="row"><button class="go">Save</button><button type="button" data-act="check">Check my paces</button></div></form>
       <div class="sidecol"><form class="form card" id="keyform" novalidate><h2>intervals.icu</h2>${S.icuKey ? `<p>Connected. ${esc(matchLine())}</p><p>To match a second phone, open the app there, tap Match another phone, and paste this same key.</p>` : ""}${icuSteps()}<div class="row"><button class="go">${S.icuKey ? "Update key" : "Connect"}</button>${S.icuKey ? `<button type="button" data-act="disconnect">Disconnect</button>` : ""}</div></form>
+      <form class="form card" id="zoneform" novalidate><h2>Heart rate zones</h2><p>${zones() ? `Right now they are ${zoneFrom()}. ` : ""}Type your own if you know them, or leave these empty and I estimate.</p>
+        <div class="half"><div><label for="zmax">Highest heart rate</label><input id="zmax" inputmode="numeric" autocomplete="off" placeholder="Like 190" value="${(S.zone && S.zone.max) || ""}"></div><div><label for="zlt">Threshold heart rate</label><input id="zlt" inputmode="numeric" autocomplete="off" placeholder="Optional" value="${(S.zone && S.zone.lt) || ""}"></div></div>
+        <div><label for="zage">Or your age</label><input id="zage" inputmode="numeric" autocomplete="off" placeholder="Only used if nothing else is known" value="${(S.zone && S.zone.age) || ""}"></div><p class="dim small">Threshold is about what you could hold for a one-hour race. It gives better zones than your highest.</p><p class="msg bad" id="zerr" hidden></p><div><button>Save zones</button></div></form>
       <form class="form card" id="capyform" novalidate><h2>Your capybara</h2><div><label for="cname">His name</label><input id="cname" maxlength="20" autocomplete="off" value="${esc(S.capy)}"></div><div><button>Save name</button></div>
         <fieldset id="motion"><legend>Animations</legend><div class="pick">${[["auto", "Match my phone"], ["on", "On"], ["off", "Off"]].map(([v, t]) => `<label><input type="radio" name="motion" value="${v}" ${S.motion === v ? "checked" : ""}><span>${t}</span></label>`).join("")}</div></fieldset></form>
       <section class="form card"><h2>Backup</h2><p>Save a copy now and then, and before you change phones. Your API key is left out.</p><div class="row"><button type="button" data-act="backup">Save a backup</button><button type="button" data-act="restore">Restore a backup</button></div></section></div></div></div>`;
@@ -1107,7 +1211,7 @@
 
   // ---------- backup ----------
   async function backup() {
-    const name = `kontra-${today()}.json`, file = new File([JSON.stringify({ ...S, icuKey: "", cycle: null, doc: {}, joined: false, matched: null })], name, { type: "application/json" });
+    const name = `kontra-${today()}.json`, file = new File([JSON.stringify({ ...S, icuKey: "", cycle: null, well: [], doc: {}, joined: false, matched: null })], name, { type: "application/json" });
     if (navigator.canShare && navigator.canShare({ files: [file] })) { try { await navigator.share({ files: [file] }); return; } catch (e) { if (e.name === "AbortError") return; } }
     const a = document.createElement("a"); a.href = URL.createObjectURL(file); a.download = name; a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 5000);
   }
@@ -1118,7 +1222,7 @@
         const d = JSON.parse(await i.files[0].text()), p = d.profile;
         if (d.v !== 1 || !/^\d{4}-\d\d-\d\d$/.test(d.start) || !P.DIST[p.raceDist] || !(p.raceSec > 0) || !["low", "mid", "high"].includes(p.level)) throw 0;
         if (S.ready && !confirm(S.joined ? "Replace everything on both phones with this backup?" : "Replace everything in the app with this backup?")) return;
-        S = { ...fill(d), icuKey: S.icuKey, cycle: S.cycle, ready: true, doc: S.doc, joined: S.joined, matched: S.matched }; save(); rebuild(); go("home"); toast("Backup restored");
+        S = { ...fill(d), icuKey: S.icuKey, cycle: S.cycle, well: S.well, ready: true, doc: S.doc, joined: S.joined, matched: S.matched }; save(); rebuild(); go("home"); toast("Backup restored");
       } catch { toast("That file is not a Kontra backup."); }
     };
     i.click();
@@ -1138,6 +1242,11 @@
     $("#gear").toggleAttribute("aria-current", tab === "settings");
     document.body.classList.toggle("in", S.ready);
     $("#main").innerHTML = (clash && S.ready ? clashCard() : "") + (S.ready ? VIEWS[tab]() : welcome());
+    const zf = $("#zoneform"); if (zf) zf.onsubmit = (e) => { e.preventDefault();
+      const get = (id, lo, hi) => { const v = $(id, zf).value.trim(); return !v ? 0 : /^\d+$/.test(v) && +v >= lo && +v <= hi ? +v : NaN; }, max = get("#zmax", 140, 225), lt = get("#zlt", 120, 214), age = get("#zage", 14, 90), er = $("#zerr", zf);
+      const bad = Number.isNaN(max) ? "Highest heart rate should be between 140 and 225." : Number.isNaN(lt) ? "Threshold should be between 121 and 214." : Number.isNaN(age) ? "Age should be a number, like 30." : max && lt && lt >= max ? "Threshold has to be lower than your highest heart rate." : "";
+      if (bad) { er.textContent = bad; er.hidden = false; return; }
+      S.zone = max || lt || age ? { ...(max ? { max } : {}), ...(lt ? { lt } : {}), ...(age ? { age } : {}) } : null; save(); draw(); toast(zones() ? "Your zones are saved." : "Saved. Your zones show up once I know a heart rate."); };
     const r = $("#runner"); if (r) r.onsubmit = (e) => { e.preventDefault(); const p = readRunner(r); if (!p) return;
       const shape = p.days !== S.profile.days || p.longDay !== S.profile.longDay;
       S.profile = p; if (!S.start) S.start = today(); if (shape) S.moves = {}; save(); rebuild();
@@ -1148,7 +1257,7 @@
     const k = $("#keyform"); if (k) k.onsubmit = async (e) => {
       e.preventDefault(); const v = $("#ikey", k).value.trim(), er = $("#kerr", k), old = S.icuKey, was = S.joined;
       if (!/^[\x21-\x7e]{8,}$/.test(v)) { er.textContent = "Paste the whole key from intervals.icu."; er.hidden = false; return; }
-      if (v !== old) { S.joined = false; S.fullAt = null; S.best = {}; S.hr = null; } clash = null; S.icuKey = v; if (!S.start) S.start = today();
+      if (v !== old) { S.joined = false; S.fullAt = null; S.best = {}; S.hr = null; S.well = []; } clash = null; S.icuKey = v; if (!S.start) S.start = today();
       const btn = $(".go", k); btn.disabled = true; btn.textContent = "Checking…";
       try {
         const n = await pull(), fresh = !S.ready, how = await match().catch((x) => { if (joining) throw x; return "ok"; });
@@ -1176,6 +1285,8 @@
     },
     motion(b) { S.motion = b.dataset.v; save(); seen.delete("home"); draw(); enter(); },
     lbs(b) { putLbs(b.dataset.id); save(); shut(); draw(); toast("Weights saved."); },
+    easier() { S.asked = today(); S.care = toned("tired", "day").care; save(); rebuild(); draw(); toast(`Today is easier now.${S.icuKey ? " Send your workouts to your watch again to update them." : ""}`); },
+    keepday() { S.okay = today(); write(); draw(); },
     good() { S.asked = today(); save(); draw(); }, unwell() { openCare(); }, period() { openCare("period"); },
     lighten() { const k = P.cycle(S.cycle.starts, today()); S.cycle.quiet = k.next; S.care = toned("period", "few").care; save(); rebuild(); draw(); toast(`Three lighter days.${S.icuKey ? " Send your workouts to your watch again to update them." : ""}`); },
     started() { openCare("period"); }, notnow() { const k = P.cycle(S.cycle.starts, today()); S.cycle.quiet = k.next; write(); draw(); },
@@ -1193,12 +1304,12 @@
     slow(b) { S.profile.repAdj = (S.profile.repAdj || 0) + 10; S.profile.adjAt = b.dataset.id; save(); rebuild(); draw(); toast("Your reps are now 10 seconds a mile slower."); },
     noslow(b) { S.profile.adjAt = b.dataset.id; save(); draw(); },
     resetadj() { S.profile.repAdj = 0; save(); rebuild(); draw(); },
-    disconnect() { S.icuKey = ""; S.joined = false; S.matched = null; clash = null; oops = ""; write(); draw(); toast("Disconnected. This phone keeps what it has and stops matching."); },
+    disconnect() { S.icuKey = ""; S.well = []; S.joined = false; S.matched = null; clash = null; oops = ""; write(); draw(); toast("Disconnected. This phone keeps what it has and stops matching."); },
     skip(b) { S.log[b.dataset.id] = { ...S.log[b.dataset.id], skipped: true, done: false }; save(); shut(); draw(); toast("Skipped. Carry on with the next one."); },
     unskip(b) { delete S.log[b.dataset.id].skipped; save(); openSession(b.dataset.id); draw(); },
     undo(b) { unearn(b.dataset.id); delete S.log[b.dataset.id]; delete S.res[b.dataset.id]; save(); shut(); draw(); },
     noask(b) { S.log[b.dataset.id] = { ...S.log[b.dataset.id], noask: true }; save(); draw(); }, check() { openCheck(); }, seefaster() { openFaster(); },
-    faster() { const f = faster(); if (!f) return; S.profile = f.to; if (f.test) S.check = { on: today(), ...S.check, test: f.test, ...(f.lt ? { lt: f.lt } : {}) }; save(); rebuild(); shut(); draw(); toast(`${f.same ? "Your heart rate guide is set." : f.slower ? "Your new paces are on." : "Faster paces are on."}${S.icuKey ? " Send your workouts to your watch again to update them." : ""}`); },
+    faster() { const f = faster(); if (!f) return; S.profile = f.to; if (f.test) S.check = { on: today(), ...S.check, test: f.test, ...(f.lt ? { lt: f.lt } : {}) }; if (f.lt) S.zone = null; save(); rebuild(); shut(); draw(); toast(`${f.same ? "Your heart rate guide is set." : f.slower ? "Your new paces are on." : "Faster paces are on."}${S.icuKey ? " Send your workouts to your watch again to update them." : ""}`); },
     notyet() { const f = faster(); S.check = { ...S.check, ...(f && f.test ? { test: f.test } : { no: today() }) }; save(); shut(); draw(); toast(f && f.test ? "Kept. Your next test will check again." : "No rush. I'll ask again in two weeks."); },
     untune() { S.tune[today()] = { n: 0 }; for (const d in S.tune) if (d > today()) delete S.tune[d]; save(); rebuild(); shut(); draw(); toast("Rep days are back to the plan."); },
     fact() { factAt++; const box = $("#fact"), f = facts(), [big, say] = f[factAt % f.length]; box.innerHTML = `<p class="num">${big}</p><p>${say}</p>`; if (moving()) box.animate([{ opacity: 0, transform: "translateY(6px)" }, { opacity: 1, transform: "none" }], { duration: 220, easing: OUT }); },
