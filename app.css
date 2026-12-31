@@ -327,3 +327,12 @@ details summary{cursor:pointer;min-height:44px;display:flex;align-items:center;f
 /* personal feedback */
 .think{display:inline-flex;gap:6px;padding:12px 0 4px}.think i{width:9px;height:9px;border-radius:50%;background:#111;opacity:.35}.move .think i{animation:think 1.1s ease-in-out infinite}.think i:nth-child(2){animation-delay:.15s!important}.think i:nth-child(3){animation-delay:.3s!important}@keyframes think{30%{opacity:1;transform:translateY(-5px)}60%{opacity:.35;transform:none}}
 .tells .talk .by1{font-size:13px;color:#5c5a60}
+/* numbers spin in, and Capy potters about */
+.od{position:relative;display:inline-block;clip-path:inset(0 -2px)}.od s{text-decoration:none;opacity:0}
+.od::before{content:"0\A 1\A 2\A 3\A 4\A 5\A 6\A 7\A 8\A 9\A 0\A 1\A 2\A 3\A 4\A 5\A 6\A 7\A 8\A 9";white-space:pre;position:absolute;left:0;right:0;top:0;text-align:center;transform:translateY(calc(var(--n)*-5%));animation:od calc(.7s + var(--i)*.09s) cubic-bezier(.16,1,.3,1) backwards}@keyframes od{from{transform:translateY(0)}}
+.say{transition:opacity .22s,transform .22s var(--out)}.say.gone{opacity:0;transform:scale(.94)}
+.prop{position:absolute;left:0;top:0;pointer-events:none;color:var(--ink);font-size:22px;line-height:1}.prop.yz{width:20%;opacity:0}.prop.bf{width:19%;opacity:0}.prop svg{display:block;width:100%;overflow:visible}
+.bf .wing{animation:flap .22s ease-in-out infinite alternate;transform-origin:15px 12px}@keyframes flap{from{transform:scaleX(1)}to{transform:scaleX(.35)}}
+.peek{position:absolute;overflow:hidden;pointer-events:none;z-index:2}.peek .capy{transform-origin:50% 60%}
+/* a lean or a flip near the edge never makes the page slide sideways */
+#main{overflow-x:clip}

@@ -299,11 +299,11 @@
       arc.animate([{ strokeDasharray: `0.1 ${len[1]}` }, { strokeDasharray: len.join(" ") }], slow);
       knob.animate([{ transform: `rotate(-${knob.dataset.turn}deg)` }, { transform: "rotate(0deg)" }], slow);
     }
-    for (const dd of $$(".nums dd", root)) count(dd.firstChild);
   }
   // Charts wait, ready to go, and draw themselves when she scrolls to them. Everything is there without motion too.
   // A page redraws whenever new runs come in, so each chart is remembered once it has played.
-  let watch = null; const drawn = new Set();
+  // The page often redraws once in its first moments, so numbers may start over until then.
+  let watch = null; const drawn = new Set(), opening = () => performance.now() < 1800;
   function reveal(root) {
     if (!moving() || !document.body.animate) return;
     const main = root.id === "main", names = new Map(), nth = {}, name = (h) => { if (!names.has(h)) { const k = `${tab}|${h.className || h.tagName}|${h.dataset.k || ""}`; nth[k] = (nth[k] || 0) + 1; names.set(h, k + nth[k]); } return names.get(h); };
@@ -328,8 +328,8 @@
     for (const h of $$(".lane", root)) hold(h, $$("u", h), { opacity: 0, transform: "scaleX(.1)" }, { duration: 360 }, 45);
     for (const h of $$(".range", root)) hold(h, $$(".m, .me", h), fade, { duration: 360, delay: 200 });
     for (const h of $$("#sheet .bars", root)) hold(h, $$("i", h), rise, { duration: 420 }, 18);
-    const nums = new Set([...$$(".stat3 .num, .score .num, .wknums .num", root)].filter((x) => !main || !drawn.has(name(x))));
-    const start = (el) => { if (main) drawn.add(name(el)); for (const x of wait.get(el) || []) x.play(); wait.delete(el); if (nums.delete(el)) count(el.firstChild); };
+    const nums = new Set([...$$(".num, .nums dd", root)].filter((x) => !x.closest(".amt, button, table")).filter((x) => !main || opening() || !drawn.has(name(x))));
+    const start = (el) => { if (main) drawn.add(name(el)); for (const x of wait.get(el) || []) x.play(); wait.delete(el); if (nums.delete(el)) roll(el); };
     if (main && watch) { watch.disconnect(); watch = null; }
     if (!("IntersectionObserver" in window)) { [...wait.keys(), ...nums].forEach(start); return; }
     // A fast flick can jump right over something, so whatever is already above the screen counts as seen.
@@ -343,7 +343,7 @@
   // Coins earned or spent run from the old number to the new one.
   let had = null;
   function tally(root) {
-    const n = purse(), was = had; had = n; if (was === null || was === n || !moving() || !document.body.animate) return;
+    const n = purse(), was = had; had = n; if ((was === null || (was === n && opening())) && moving()) $$(".topurse .amt .num", root).forEach((b) => { const x = b.closest(".amt"); x.classList.remove("amt"); roll(b); x.classList.add("amt"); }); if (was === null || was === n || !moving() || !document.body.animate) return;
     for (const b of $$(".topurse .amt .num, .purse:not(.big2) .amt .num", root)) {
       const t0 = performance.now(), tick = (now) => { const k = Math.min(1, Math.max(0, (now - t0) / 700)); b.textContent = Math.round(was + (n - was) * (1 - (1 - k) ** 3)); if (k < 1 && b.isConnected) requestAnimationFrame(tick); }; requestAnimationFrame(tick);
       b.closest(".topurse, .purse").animate([{ transform: "none" }, { transform: `scale(${n > was ? 1.09 : 0.95})`, offset: 0.35 }, { transform: "none" }], { duration: 460, easing: OUT });
@@ -362,12 +362,13 @@
     play($$(".tells .talk", root), { opacity: 0, transform: "scale(.96)" }, { duration: 260, delay: 260 }, 0);
     play($$(".tells .talk p", root), { opacity: 0, transform: "translateY(8px)" }, { duration: 300, delay: 380 }, 110);
   }
-  /** Runs a plain number up to its value; anything else (a time, a range) stays put. */
-  function count(node) {
-    const end = node.data, m = /^(\d+(?:\.(\d))?)\s*$/.exec(end); if (!m || +m[1] < 2) return;
-    const t0 = performance.now(), dp = m[2] ? 1 : 0;
-    const tick = (now) => { const k = Math.min(1, Math.max(0, (now - t0 - 150) / 800)); node.data = k === 1 ? end : (m[1] * (1 - (1 - k) ** 4)).toFixed(dp) + " "; if (k < 1 && node.isConnected) requestAnimationFrame(tick); };
-    requestAnimationFrame(tick);
+  /** Every digit spins into place like a scoreboard, the last one settling last. The real text stays put for screen readers. */
+  function roll(el) {
+    if (el.dataset.roll || el.closest(".amt") || el.textContent.length > 16 || !/\d/.test(el.textContent)) return;
+    const was = [...el.childNodes].filter((n) => n.nodeType === 3 && /\d/.test(n.data)); if (!was.length) return;
+    el.dataset.roll = "1"; let i = 0;
+    const put = was.map((n) => { const box = document.createElement("span"); for (const ch of n.data) { if (/\d/.test(ch)) { const d = document.createElement("span"), s = document.createElement("s"); d.className = "od"; d.style.setProperty("--n", 10 + +ch); d.style.setProperty("--i", i++); s.textContent = ch; d.append(s); box.append(d); } else box.append(ch); } n.replaceWith(box); return [box, n]; });
+    setTimeout(() => { for (const [box, n] of put) if (box.isConnected) box.replaceWith(n); delete el.dataset.roll; }, 950 + i * 90);
   }
   /** Finishing a workout: he jumps up from the bottom with confetti in the three run colours. */
   function party(host) {
@@ -400,6 +401,60 @@
   }
   const HEART = "M8 14.500C3 10.500.8 8 .8 5.200A3.800 3.800 0 0 1 8 3.500a3.800 3.800 0 0 1 7.200 1.700C15.200 8 13 10.500 8 14.500Z";
   const hearts = (m) => `<svg viewBox="0 0 88 16" role="img" aria-label="${Math.round(m * 2) / 2} of 5 hearts"><defs>${[0, 1, 2, 3, 4].map((i) => `<clipPath id="h${i}"><rect width="${Math.max(0, Math.min(1, m - i)) * 16}" height="16"/></clipPath>`).join("")}</defs>${[0, 1, 2, 3, 4].map((i) => `<g transform="translate(${i * 18})"><path d="${HEART}" fill="#d8d5d6"/><path d="${HEART}" fill="#f0506e" clip-path="url(#h${i})"/></g>`).join("")}</svg>`;
+  // He potters about on Home: along the edge of the card he stands on, with a trick now and then, and he peeks over cards further down.
+  // One thing at a time, never while a sheet is open, while he is resting because she is ill, or when motion is off.
+  let clock = 0, turn = 0, lastAct = "", away = null;
+  function roam(first) {
+    clearTimeout(clock); if (first) { turn++; away = null; $$(".peek").forEach((x) => x.remove()); }
+    if (tab !== "home" || !S.ready) return;
+    clock = setTimeout(async () => { const mine = turn; try { await perform(mine); } catch { /* the page changed under him */ } if (mine === turn) roam(); }, first ? 4500 : 7000 + Math.random() * 5000);
+  }
+  async function perform(mine) {
+    const pet = $("#main .pet"), perch = $("#main .perch"), say = $("#main .say");
+    if (!pet || !moving() || !pet.animate || document.hidden || sheet.open || pet.matches(":focus-visible")) return;
+    const at = perch.getBoundingClientRect(); if (at.bottom < 90) return peek(mine); if (at.bottom > innerHeight) return;
+    const pose0 = $(".capy", pet).classList[1], m = mood(); if (pose0 === "sleep") return;
+    const go = () => mine === turn && pet.isConnected && !sheet.open, wait = (t) => new Promise((r) => setTimeout(r, t)), far = Math.max(0, pet.offsetLeft - perch.offsetLeft - 4), wide = pet.offsetWidth;
+    let x = 0, face = 1;
+    const svg = () => $(".capy", pet), turnTo = (f) => { face = f; svg().style.transform = f < 0 ? "scaleX(-1)" : ""; };
+    const pose = (p) => { svg().outerHTML = dressed(p, m); turnTo(face); };
+    const run = (el, frames, opt) => el.animate(frames, typeof opt === "number" ? { duration: opt, easing: OUT } : opt).finished.catch(() => {});
+    const F = () => (face < 0 ? " scaleX(-1)" : ""), hide = () => { say.classList.add("gone"); };
+    const walk = async (to, speed, how) => { if (!go()) return; to = Math.max(-far, Math.min(0, to)); const d = Math.abs(to - x); if (d < 4) return; hide(); face = to < x ? 1 : -1; pose(how || "easy"); const from = x; x = to; pet.style.transform = `translateX(${to}px)`; await run(pet, [{ transform: `translateX(${from}px)` }, { transform: `translateX(${to}px)` }], { duration: Math.max(500, d / speed * 1000), easing: "cubic-bezier(.4,0,.6,1)" }); };
+    const bounce = (h, t) => run(svg(), [{ transform: "none" + F().replace(" ", "") }, { transform: "scale(1.06,.9)" + F(), offset: 0.16 }, { transform: `translateY(${-h}px)` + F(), offset: 0.52 }, { transform: "scale(1.05,.92)" + F(), offset: 0.84 }, { transform: "none" + F().replace(" ", "") }].map((f) => ({ ...f, transform: f.transform.replace(/^none(?=scale)/, "") })), t || 560);
+    const add = (cls, html) => { const e = document.createElement("span"); e.className = `prop ${cls}`; e.setAttribute("aria-hidden", "true"); e.innerHTML = html; pet.append(e); return e; };
+    const flip = async () => { svg().style.transformOrigin = "50% 58%"; await run(svg(), [{ transform: "none" }, { transform: "translateY(8px) scale(1.07,.86)", offset: 0.16 }, { transform: "translateY(-78px) rotate(190deg)", offset: 0.52 }, { transform: "translateY(0) rotate(360deg)", offset: 0.82 }, { transform: "translateY(6px) scale(1.07,.9) rotate(360deg)", offset: 0.9 }, { transform: "rotate(360deg)" }], { duration: 980, easing: "linear" }); };
+    const ACTS = {
+      async stroll() { await walk(-far * (0.6 + Math.random() * 0.4), 95); if (!go()) return; pose("stand"); await wait(500); if (go()) turnTo(-face); await wait(700); if (go()) await bounce(18); },
+      async zoomies() { for (const to of [-far, -far * 0.25, -far]) await walk(to, 430, "reps"); if (!go()) return; pose("cheer"); await wait(900); },
+      async flip() { pose("stand"); face = 1; await flip(); if (go()) { pose("cheer"); await wait(1300); } },
+      async roll() { await walk(-far * 0.15, 120); if (!go() || far < 60) return; const from = x, to = -far; face = 1; pose("stand"); svg().style.transformOrigin = "50% 56%"; x = to; pet.style.transform = `translateX(${to}px)`; run(pet, [{ transform: `translateX(${from}px)` }, { transform: `translateX(${to}px)` }], { duration: 1300, easing: "cubic-bezier(.3,.1,.4,1)" }); await run(svg(), [{ transform: "scale(.86) rotate(0)" }, { transform: "scale(.86) rotate(-720deg)" }], { duration: 1300, easing: "cubic-bezier(.3,.1,.4,1)" }); if (go()) await run(svg(), [-9, 8, -6, 4, 0].map((d) => ({ transform: `rotate(${d}deg)` })), { duration: 900, easing: "ease-in-out" }); if (go()) { pose("cheer"); await wait(800); } },
+      async lift() { pose("lift"); await wait(4800); if (go()) { pose("cheer"); await wait(1000); } },
+      async nap() { pose("sleep"); await wait(4200); if (go()) { pose("stand"); await bounce(34, 480); } },
+      async juggle() { pose("cheer"); const l = [0, 1, 2].map((i) => { const e = add("yz", '<svg viewBox="0 0 24 24"><circle cx="12" cy="13" r="9" fill="#ffb03a" stroke="#3a1712" stroke-width="2.500"/><path d="M12 4q5-5 9-1q-4 4-9 1z" fill="#7fae3f" stroke="#3a1712" stroke-width="1.500"/></svg>'); const L = wide * 0.02, R = wide * 0.74, top = -wide * 0.3, low = wide * 0.34; return run(e, [{ transform: `translate(${L}px,${low}px)`, opacity: 1, easing: "cubic-bezier(.2,.6,.5,1)" }, { transform: `translate(${(L + R) / 2}px,${top}px) rotate(180deg)`, opacity: 1, easing: "cubic-bezier(.5,0,.8,.4)" }, { transform: `translate(${R}px,${low}px) rotate(360deg)`, opacity: 1 }], { duration: 900, delay: i * 300, iterations: 5, direction: "alternate" }).then(() => e.remove()); }); await Promise.all(l); if (go()) await bounce(22); },
+      async butterfly() { const fly = add("bf", '<svg viewBox="0 0 30 24"><g class="wing"><path d="M15 12C8-2-2 4 3 12C-1 20 9 26 15 12Z" fill="#4df3ff"/></g><g class="wing r"><path d="M15 12C22-2 32 4 27 12C31 20 21 26 15 12Z" fill="#4df3ff"/></g><path d="M15 6v13" stroke="#3a1712" stroke-width="2.500" stroke-linecap="round"/></svg>'); const up = -wide * 0.16;
+        await run(fly, [{ transform: `translate(${wide * 0.78}px,${up - 60}px)`, opacity: 0 }, { transform: `translate(${wide * 0.4}px,${up - 6}px)`, opacity: 1, offset: 0.7 }, { transform: `translate(${-wide * 0.12}px,${up + 8}px)`, opacity: 1 }], { duration: 1700, easing: "ease-in-out", fill: "forwards" }); if (!go()) return; fly.style.transform = `translate(${-wide * 0.12}px,${up + 8}px)`; fly.style.opacity = 1;
+        await walk(-far * 0.8, 170); for (let i = 0; i < 2 && go(); i++) { pose("cheer"); run(fly, [{ translate: "0 0" }, { translate: "-6px -34px" }, { translate: "0 0" }], { duration: 640, easing: "ease-in-out" }); await bounce(40, 640); } if (go()) await run(fly, [{ opacity: 1, translate: "0 0" }, { opacity: 0, translate: "-60px -120px" }], { duration: 900, easing: "ease-in", fill: "forwards" }); fly.remove(); },
+      async dance() { pose("cheer"); const notes = [0, 1, 2, 3].map((i) => { const e = add("song", i % 2 ? "♪" : "♫"), s = i % 2 ? 0.74 : 0.04; return run(e, [{ transform: `translate(${wide * s}px,${wide * 0.3}px) scale(.5)`, opacity: 0 }, { transform: `translate(${wide * s + 6}px,0) scale(1)`, opacity: 1, offset: 0.4 }, { transform: `translate(${wide * s - 6}px,${-wide * 0.3}px) scale(1)`, opacity: 0 }], { duration: 1300, delay: i * 520, easing: "ease-out", fill: "both" }).then(() => e.remove()); }); svg().style.transformOrigin = "50% 95%"; await run(svg(), [0, -11, 0, 11, 0].map((d) => ({ transform: `rotate(${d}deg)` })), { duration: 760, iterations: 4, easing: "ease-in-out" }); await Promise.all(notes); },
+    };
+    const calm = pose0 === "bath" ? ["stroll", "juggle", "butterfly", "nap"] : m < 2 ? ["stroll", "nap"] : Object.keys(ACTS), list = calm.filter((q) => q !== lastAct), pick = list[Math.min(list.length - 1, Math.floor(Math.random() * list.length))];
+    lastAct = pick; pet.dataset.act1 = pick;
+    // Tapping him, opening something or leaving the page brings him straight back to his spot.
+    const back = async (quick) => { if (away !== back) return; away = null; if (!pet.isConnected) return; const now = new DOMMatrix(getComputedStyle(pet).transform).m41; $$(".prop", pet).forEach((e) => e.remove()); pet.getAnimations().forEach((q) => q.cancel()); pet.style.transform = ""; face = now < 0 ? -1 : 1; if (now < -4) { pose("easy"); await run(pet, [{ transform: `translateX(${now}px)` }, { transform: "none" }], { duration: quick ? 320 : Math.max(450, -now / 150 * 1000), easing: "cubic-bezier(.4,0,.6,1)" }); } face = 1; if (pet.isConnected && !away) { pose(pose0); say.classList.remove("gone"); delete pet.dataset.act1; } };
+    away = back;
+    await ACTS[pick](); await back();
+  }
+  /** Two ears and a nose over the top of a card, only where they cover no words. */
+  async function peek(mine) {
+    const W = 84, H = 50, busy = $$("#main :is(p,h2,h3,b,span,button,small,dt,dd,svg,li,i,em,u,a,label,summary,table)"), spots = [];
+    const rects = [...busy].map((e) => e.getBoundingClientRect()).filter((r) => r.width && r.bottom > 60 && r.top < innerHeight);
+    for (const card of $$("#main .card")) { const r = card.getBoundingClientRect(); if (r.top < 170 || r.top > innerHeight - 190) continue; for (const x of [r.right - W - 22, r.left + r.width / 2 - W / 2, r.left + 22]) if (!rects.some((q) => q.left < x + W && q.right > x && q.top < r.top - 1 && q.bottom > r.top - H)) spots.push([x, r.top]); }
+    if (!spots.length) return; const [x, y] = spots[Math.min(spots.length - 1, Math.floor(Math.random() * spots.length))], e = document.createElement("div");
+    e.className = "peek"; e.setAttribute("aria-hidden", "true"); e.style.cssText = `left:${x + scrollX}px;top:${y + scrollY - H}px;width:${W}px;height:${H}px`; e.innerHTML = dressed("stand", mood()); document.body.append(e);
+    const T = (v, r) => ({ transform: `translateY(${v}px) rotate(${r || 0}deg)` });
+    await e.firstChild.animate([T(H + 8), { ...T(4), offset: 0.14 }, { ...T(4), offset: 0.34 }, { ...T(8, -7), offset: 0.42 }, { ...T(8, -7), offset: 0.56 }, { ...T(4, 5), offset: 0.64 }, { ...T(4), offset: 0.84 }, T(H + 8)], { duration: 3600, easing: "cubic-bezier(.4,0,.3,1)", fill: "both" }).finished.catch(() => {});
+    e.remove();
+  }
   let talk = 0;
   function capybara(s, st, x, w, left) {
     const t = today(), m = mood(), ill = S.care[t] === "rest", done = left < 0 || (s && st.done);
@@ -1478,7 +1533,7 @@ Rules:
       const bad = Number.isNaN(max) ? "Highest heart rate should be between 140 and 225." : Number.isNaN(lt) ? "Threshold should be between 121 and 214." : Number.isNaN(age) ? "Age should be a number, like 30." : max && lt && lt >= max ? "Threshold has to be lower than your highest heart rate." : "";
       if (bad) { er.textContent = bad; er.hidden = false; return; }
       S.zone = max || lt || age ? { ...(max ? { max } : {}), ...(lt ? { lt } : {}), ...(age ? { age } : {}) } : null; save(); draw(); toast(zones() ? "Your zones are saved." : "Saved. Your zones show up once I know a heart rate."); };
-    if (S.ready) { reveal($("#main")); tally($("#main")); }
+    if (S.ready) { reveal($("#main")); tally($("#main")); roam(true); }
     const r = $("#runner"); if (r) r.onsubmit = (e) => { e.preventDefault(); const p = readRunner(r); if (!p) return;
       const shape = p.days !== S.profile.days || p.longDay !== S.profile.longDay;
       S.profile = p; if (!S.start) S.start = today(); if (shape) S.moves = {}; save(); rebuild();
@@ -1519,6 +1574,7 @@ Rules:
     },
     finish() { S.ready = true; if (S.icuKey && !S.joined) match().catch(() => {}); save(); go("home"); party(); },
     pet(b) {
+      if (away) { turn++; away(true); } roam();
       const l = JSON.parse(b.dataset.lines); talk = (talk + 1) % l.length; const p = $("#line"); p.textContent = l[talk]; if (moving()) p.animate([{ opacity: 0, transform: "translateY(4px)" }, { opacity: 1, transform: "none" }], { duration: 200, easing: OUT });
       b.classList.remove("petted"); void b.offsetWidth; b.classList.add("petted");
     },
