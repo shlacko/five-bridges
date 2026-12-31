@@ -316,3 +316,14 @@ details summary{cursor:pointer;min-height:44px;display:flex;align-items:center;f
 .move summary{transition:opacity .15s}.move summary:active{opacity:.6}
 @media(hover:hover) and (pointer:fine){.move .card .row.foot .go{transition:background-color .15s,transform .22s var(--out)}.move .card .row.foot .go:hover{transform:translateY(-2px)}.move .it:hover .capy{transform:translateY(-3px)}.move .it .capy{transition:transform .22s var(--out)}}
 .pick input{z-index:1}
+/* the Sunday review */
+.wkcard{display:grid;grid-template-columns:104px minmax(0,1fr);gap:20px;align-items:center}.wkcard .who{align-self:end}
+.wknums{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:12px}.wknums>div{display:grid;gap:2px;background:rgb(0 0 0/.2);border-radius:14px;padding:12px 14px}.wknums .num{font-size:30px;font-weight:600;line-height:1.1;letter-spacing:-.025em;white-space:nowrap}
+.wkbars{display:grid;grid-template-columns:repeat(7,minmax(0,1fr));gap:8px;height:120px;border-bottom:1px solid var(--line)}.wkbars>div{position:relative}.wkbars :is(i,u){position:absolute;left:0;right:0;bottom:0;border-radius:7px 7px 2px 2px;transform-origin:bottom}.wkbars u{border:1.500px solid rgb(255 255 255/.4);border-bottom:0}
+.wkdays{display:grid;grid-template-columns:repeat(7,minmax(0,1fr));gap:8px;text-align:center;font-size:13px;color:var(--dim)}.wkdays span{display:grid;justify-items:center;gap:2px;align-content:start}.wkdays .ic{width:16px;height:16px}.day.wk{grid-template-columns:minmax(0,1fr)}
+#wease[hidden]{display:none}
+@media(max-width:520px){.wkcard{grid-template-columns:84px minmax(0,1fr);gap:14px}.wknums{gap:8px}.wknums>div{padding:10px 12px}.wknums .num{font-size:26px}}
+.day.wk .t>.small{display:block}
+/* personal feedback */
+.think{display:inline-flex;gap:6px;padding:12px 0 4px}.think i{width:9px;height:9px;border-radius:50%;background:#111;opacity:.35}.move .think i{animation:think 1.1s ease-in-out infinite}.think i:nth-child(2){animation-delay:.15s!important}.think i:nth-child(3){animation-delay:.3s!important}@keyframes think{30%{opacity:1;transform:translateY(-5px)}60%{opacity:.35;transform:none}}
+.tells .talk .by1{font-size:13px;color:#5c5a60}

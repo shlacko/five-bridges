@@ -510,6 +510,36 @@
     return [["1", "Very easy", "Warming up, walking breaks", 0, lo - 1], ["2", "Easy", "Easy runs and long runs", lo, z.easy], ["3", "Steady", "Marathon pace", z.easy + 1, a - 1], ["4", "Reps", "Your rep days", a, b], ["5", "Hard", "5K tests and races only", b + 1, 0]].map(([n, name, use, from, to]) => ({ n, name, use, from, to }));
   }
 
+  // ---- the Sunday review ----
+  /** Puts one week into words. x: { planned, done, off: runs taken off while unwell, eased, miles, planMiles, lifts, liftsPlanned,
+      items: [{ t, marks }] for finished runs, hard, easy: how many felt that way, felt: her word for the whole week, sleep, sleepUsual: hours or 0,
+      next: { down, race, taper, test, base } or null }. Gives { head, open, well, watch, focus }. */
+  function weekly(x) {
+    const share = x.planned ? x.done / x.planned : 0, all = x.planned > 0 && x.done >= x.planned, n = x.next || {}, left = x.planned - x.done;
+    const of = (f) => x.items.filter((q) => f(q.t)).flatMap((q) => q.marks), easy = of((t) => t === "easy" || t === "longrun"), reps = of(isReps), part = (l, k) => (l.length ? l.filter((m) => k.includes(m)).length / l.length : 0);
+    const long = x.items.some((q) => q.t === "longrun"), test = x.items.some((q) => q.t === "test"), sick = x.off > 0 && x.done <= 1;
+    const head = sick ? "A week to get well" : all ? "Every run done" : share >= 0.6 ? "A solid week" : x.done ? "You kept going" : "A quiet week";
+    const open = sick ? "You rested when you needed to. That is part of training, and one week changes very little."
+      : all ? `${x.done === 1 ? "The one run you had" : `All ${x.done} runs`}${x.liftsPlanned && x.lifts >= x.liftsPlanned ? " and every lift" : ""}, just as planned. I am so proud of you.`
+      : x.done ? `${x.done} of ${x.planned} runs done. ${share >= 0.6 ? "That is how marathons get built, one normal week at a time." : "Some weeks are like that. What you did still counts."}` : "No runs this week, and that is okay. Nothing is lost, and we start again from here.";
+    const well = reps.length >= 3 && part(reps, ["ok"]) >= 0.75 ? `Your reps. ${Math.round(part(reps, ["ok"]) * 100)}% were right on target, which takes real control.`
+      : easy.length >= 2 && part(easy, ["ok"]) === 1 ? "You kept every easy run easy. Most runners never learn that."
+      : test ? "You took your 5K test. Now your paces come from you and not from an old race."
+      : long ? "You got your long run done. It is the most useful run of the week."
+      : x.lifts ? `You lifted ${x.lifts === 1 ? "once" : x.lifts === 2 ? "twice" : `${x.lifts} times`}. Strong legs hold up late in a marathon.` : x.done ? "You got out the door. That is the hardest part." : "You came back to look at your plan. That is a good sign.";
+    const over = x.planMiles > 0 && x.miles > x.planMiles * 1.25 && x.miles - x.planMiles > 4, tired = x.sleep > 0 && (x.sleep < 6.5 || (x.sleepUsual > 0 && x.sleep < x.sleepUsual - 0.6));
+    const [watch, fix] = x.hard >= 2 ? [`${x.hard} runs felt too hard. That usually means too fast, or not enough rest.`, "Run everything a little slower than you want to."]
+      : easy.length >= 2 && part(easy, ["fast", "hot"]) >= 0.5 ? ["Your easy runs were too hard, so your legs could not fully recover.", "Slow the easy runs down until you can chat."]
+      : reps.length >= 3 && part(reps, ["fast", "hot"]) >= 0.3 ? ["Some reps were too fast. Faster is not better here.", "Begin each rep day slower than feels right."]
+      : over ? ["You ran a lot more than planned. Extra miles are where injuries start.", "Do what is on the plan, and stop there."]
+      : x.felt === "hard" ? ["You said the week was too much. That is good to know early.", "Keep it gentle for a few days, and make today easier whenever you need to."]
+      : tired ? [`You slept about ${Math.floor(x.sleep + 1 / 120)} h ${String(Math.round(x.sleep * 60) % 60).padStart(2, "0")} a night. Training only works when you sleep.`, "Go to bed half an hour earlier on three nights."]
+      : !sick && left >= 2 ? [`${left} runs did not happen. Do not try to make them up.`, "Pick your days on Sunday, and move runs if you need to."]
+      : ["Nothing to fix. More weeks just like this one are what you need.", ""];
+    const ahead = n.race ? "It is race week. Sleep, eat well and stay off your feet." : n.taper ? "The running gets shorter now so you arrive fresh. Trust it, even if you feel restless." : n.test ? "It is an easier week with a 5K test. Come to it rested." : n.down ? "It is an easier week on purpose, so let it be easy." : "";
+    return { head, open, well, watch, focus: [ahead, fix && !n.race ? fix : ""].filter(Boolean).join(" ") || "Do the same again. Steady weeks are what make you faster." };
+  }
+
   // ---- one whole run, minute by minute ----
   const plural = (n, w) => `${n} ${w}${n === 1 ? "" : "s"}`;
   const mean = (l) => (l.length ? l.reduce((t, x) => t + x, 0) / l.length : 0);
@@ -626,6 +656,6 @@
   }
 
   root.Plan = { RACE, BLOCK_WEEKS, BLOCK_START, DIST, FULL_MI, TYPES, PHASES, TAG, ymd, day, add, monday, between, paces, mmss, hmm,
-    paceText, durText, target, findReps, findTest, fitOf, fitFromRun, repIs, judge, marks, report, cycle, repSpans, trace, review, ready, fitness, hrZones, levelOn, progress, checkin, heart, raceTime, build, tell, miles, bars, lines, icuText, icuEvents, isReps };
+    paceText, durText, target, findReps, findTest, fitOf, fitFromRun, repIs, judge, marks, report, cycle, repSpans, trace, review, ready, fitness, weekly, hrZones, levelOn, progress, checkin, heart, raceTime, build, tell, miles, bars, lines, icuText, icuEvents, isReps };
   if (typeof module !== "undefined") module.exports = root.Plan;
 })(typeof window !== "undefined" ? window : globalThis);
